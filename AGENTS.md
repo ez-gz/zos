@@ -11,10 +11,12 @@ uv run pytest
 uv run ruff check
 ```
 
-Actuator package (from `zos/actuator/`):
+Device bridge (`zos/device/`), web device (`zos/devices/web/`), and standalone Mac MCP (`mac-mcp/`):
 
 ```bash
-uv run pytest
+(cd device && uv run ruff check && uv run pytest)
+(cd devices/web && uv run ruff check && uv run pytest)
+(cd ../mac-mcp && uv run ruff check && uv run pytest)
 ```
 
 ## Ground rules

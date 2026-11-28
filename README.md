@@ -159,5 +159,6 @@ A ZOS module is a standalone MCP server (in any language) with a manifest in `ca
 - [SCHEMA.md](SCHEMA.md) — Postgres schema reference
 - [DECISIONS.md](DECISIONS.md) — Append-only architectural decision log
 - [DEVICES.md](DEVICES.md) — Bridging local stdio MCP servers (`mac-mcp`, `web`, or any custom server)
+- [skills/README.md](skills/README.md) — Agent Skills for setting up, operating, and developing on ZOS
 - [../mac-mcp/README.md](../mac-mcp/README.md) — Standalone Mac MCP server setup and tools
 - [catalog/README.md](catalog/README.md) — Remote MCP connector catalog and manifest format
