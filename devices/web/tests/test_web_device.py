@@ -21,7 +21,6 @@ import websockets
 
 WEB_DIR = Path(__file__).resolve().parents[1]
 ZOS_ROOT = WEB_DIR.parent.parent
-INSTALL_MAC_SH = ZOS_ROOT / "deploy" / "launchd" / "install.sh"
 INSTALL_WEB_SH = ZOS_ROOT / "deploy" / "launchd" / "install-web.sh"
 DEVICE_SRC = ZOS_ROOT / "device" / "src"
 
@@ -74,21 +73,7 @@ def _system_min_path() -> str:
     return "/usr/bin:/bin:/usr/sbin:/sbin"
 
 
-# ── Part 1: Mac installer Automation -> Messages note ────────────────────────
-
-
-def test_mac_install_sh_syntax_and_automation_note() -> None:
-    res = subprocess.run(["bash", "-n", str(INSTALL_MAC_SH)], capture_output=True, text=True)
-    assert res.returncode == 0, res.stderr
-
-    text = INSTALL_MAC_SH.read_text(encoding="utf-8")
-    assert "Full Disk Access" in text
-    assert "Automation -> Messages" in text
-    assert "mac_messages_send" in text
-    assert "System Settings -> Privacy & Security -> Automation -> python3.12 -> Messages" in text
-
-
-# ── Part 2: Web installer & template tests ───────────────────────────────────
+# ── Web installer & template tests ───────────────────────────────────────────
 
 
 def test_web_version_pin_and_install_script_syntax() -> None:
@@ -159,9 +144,9 @@ def test_install_web_resolves_nvm_node_and_renders_isolated_artifacts(tmp_path: 
     assert f"@playwright/mcp@{PINNED_VERSION}" in res.stdout
     assert "zos device add web" in res.stdout
 
-    # Never touches ~/.zos-actuator or com.zos.actuator
-    assert not (fake_home / ".zos-actuator").exists()
-    assert not (launch_agents / "com.zos.actuator.plist").exists()
+    # Never touches ~/.mac-mcp or dev.lowercaselabs.mac-mcp
+    assert not (fake_home / ".mac-mcp").exists()
+    assert not (launch_agents / "dev.lowercaselabs.mac-mcp.plist").exists()
 
     # Validate rendered plist XML
     plist_path = launch_agents / "com.zos.web.plist"

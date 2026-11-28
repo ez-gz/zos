@@ -2,7 +2,7 @@
 
 Usage:
     zos-device --url wss://zos.exe.xyz/actuator --token zos_a_... -- my-mcp-server --arg1
-    zos-device --config ~/.zos-actuator/config.toml [-- <command...>]
+    zos-device --config ~/.config/zos-device.toml [-- <command...>]
 """
 
 from __future__ import annotations
@@ -218,7 +218,7 @@ def parse_args(argv: Sequence[str] | None = None) -> DeviceConfig:
     parser = argparse.ArgumentParser(
         prog="zos-device",
         description="Bridge any stdio MCP server to ZOS over the /actuator WebSocket.",
-        epilog="Example: zos-device --url wss://zos.exe.xyz/actuator --token zos_a_... -- zos-mac",
+        epilog="Example: zos-device --url wss://zos.exe.xyz/actuator --token zos_a_... -- mac-mcp",
     )
     parser.add_argument("--url", help="ZOS /actuator WebSocket URL (ws:// or wss://)")
     parser.add_argument("--token", help="ZOS device token (or set ZOS_DEVICE_TOKEN)")

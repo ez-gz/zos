@@ -42,10 +42,10 @@ def test_config_resolution_cli_toml_and_env(tmp_path: Path, monkeypatch: pytest.
         'token = "zos_a_legacy"\n',
         encoding="utf-8",
     )
-    cfg3 = parse_args(["--config", str(legacy_toml), "--", "zos-mac", "--config", str(legacy_toml)])
+    cfg3 = parse_args(["--config", str(legacy_toml), "--", "mac-mcp", "--config", str(legacy_toml)])
     assert cfg3.url == "ws://127.0.0.1:8787/actuator"
     assert cfg3.token == "zos_a_legacy"
-    assert cfg3.command == ("zos-mac", "--config", str(legacy_toml))
+    assert cfg3.command == ("mac-mcp", "--config", str(legacy_toml))
 
     # 4. Env var fallback
     monkeypatch.setenv("ZOS_DEVICE_URL", "wss://env.exe.xyz/actuator")

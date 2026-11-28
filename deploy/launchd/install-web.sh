@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Install the ZOS Web browser device (`zos-device` + pinned `@playwright/mcp` +
 # Playwright's bundled Chromium) into ~/.zos-web with its own LaunchAgent (`com.zos.web`).
-# Completely isolated from `~/.zos-actuator` and from personal Chrome/Safari profiles.
+# Completely isolated from `~/.mac-mcp` (and other local devices) and from personal Chrome/Safari profiles.
 #
 # Options:
 #   --node <path>    Explicit Node.js (>=20) binary path (otherwise auto-detected incl. nvm)
@@ -18,7 +18,7 @@ usage() {
 Usage: install-web.sh [--node <path>] [--headless]
 
 Installs the ZOS `web` browser device into ~/.zos-web:
-  - Dedicated venv with `zos-device` (never touches ~/.zos-actuator)
+  - Dedicated venv with `zos-device` (never touches ~/.mac-mcp or other device dirs)
   - Pinned `@playwright/mcp` (version from devices/web/VERSION)
   - Playwright bundled Chromium in ~/.zos-web/browsers
   - Isolated persistent browser profile in ~/.zos-web/profile

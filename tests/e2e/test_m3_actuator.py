@@ -39,7 +39,7 @@ async def _run_fake_actuator(
     hang_on_call: bool = False,
     tag: str = "v1",
 ) -> None:
-    """Minimal WebSocket MCP server mimicking zos-actuator."""
+    """Minimal WebSocket MCP server mimicking a ZOS device."""
 
     async def on_list_tools(ctx: Any, params: Any) -> types.ListToolsResult:
         return types.ListToolsResult(
