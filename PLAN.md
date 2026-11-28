@@ -66,9 +66,7 @@ Marquee problem: memories, credentials, and MCP servers diverge across Claude Co
 - **upstream `gcal` + `gmail`:** share one Google OAuth credential (`/connect/google`).
   - `gcal` supports hot-switching between Google's Calendar MCP (`mcp`) and our Calendar REST adapter (`api`) with zero restart.
   - `gmail` uses our Gmail REST adapter (bounded metadata search, read, MIME-threaded send).
-- **actuator `mac`:** standalone macOS daemon installed with a dedicated Python 3.12 copy (`~/.zos-actuator/python/bin/python3.12`) exposing:
-  - `mac_messages_search` — read-only FTS5 search over `~/Library/Messages/chat.db` with AddressBook contact name resolution.
-  - `mac_shell_run` — run commands in an isolated persistent local tmux session (`tmux -L zos`).
+- **device `mac` (`../mac-mcp/`):** standalone macOS stdio MCP server (bridged via `zos-device` under a dedicated Python 3.12 copy at `~/.mac-mcp/python/bin/python3.12`) exposing Contacts, Messages, and a persistent isolated tmux shell (`tmux -L mac-mcp`).
 - **routed remote MCPs + connector catalog:** add any Streamable HTTP remote MCP server (`none`, `bearer`, `oauth`) or install from 20 empirically verified manifests in `catalog/connectors/*.toml` (nothing installed by default; multi-instance via `--as`).
 
 ## Tool naming

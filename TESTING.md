@@ -66,7 +66,7 @@ To reach ZOS from ChatGPT, phone Claude, or other remote clients at `https://zos
 3. **Configure `cloudflared` ingress allowlist:**
    - Copy `deploy/cloudflared/config.yml.example` to `~/.cloudflared/config.yml` and substitute `<TUNNEL-UUID>`, `<HOME>`, and `zos.<your-domain>`.
    - Only `/mcp`, `/.well-known/*`, `/oauth/*`, `/admin*`, and `/connect/*` are routed to `http://localhost:8787`. `/actuator` and `/healthz` return `404` on the public internet.
-   - Install the LaunchAgent from `deploy/launchd/com.zos.cloudflared.plist` (substituting `{{HOME}}` and `{{TUNNEL_NAME}}`).
+   - For production Linux hosting, use `deploy/docker-compose.cloudflared.yml` (see [HOSTING.md](HOSTING.md)).
 4. **Add Cloudflare Access (Zero Trust) on browser-only owner paths:**
    - Protect with an email allow policy:
      - `zos.<your-domain>/admin*`
@@ -120,31 +120,26 @@ Pass `Authorization: Bearer <token>` to `/mcp`.
 
 ---
 
-## 5. Mac Actuator (Messages + Local Tmux Shell)
+## 5. Mac Device (`mac-mcp` — Contacts, Messages, Local Tmux Shell)
 
-See [actuator/README.md](actuator/README.md) for full details. Quick steps:
+The Mac MCP server lives in the standalone sibling package [`../mac-mcp/`](../mac-mcp/). See [DEVICES.md](DEVICES.md) and [`../mac-mcp/README.md`](../mac-mcp/README.md) for full details. Quick steps:
 
-1. **Create an actuator token on ZOS:**
+1. **Add device slug `mac` on ZOS** (from `/admin/modules` → **Runs on your machine**, or CLI):
    ```bash
    docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
-     uv run --no-sync zos actuator add mac
+     uv run --no-sync zos device add mac
    ```
-2. **Install with a dedicated Python 3.12 interpreter:**
+2. **Install `mac-mcp` + `zos-device` with a dedicated Python 3.12 interpreter:**
    ```bash
-   ./deploy/launchd/install.sh
+   cd ../mac-mcp
+   ./install.sh --zos
    ```
-   This copies uv's CPython 3.12 directory into `~/.zos-actuator/python/`, builds `~/.zos-actuator/venv` against `~/.zos-actuator/python/bin/python3.12`, creates `~/.zos-actuator/config.toml` (`chmod 600`), and installs LaunchAgents (`com.zos.tmux` and `com.zos.actuator`).
-3. **Edit `~/.zos-actuator/config.toml`** and paste the token (keep `url = "ws://127.0.0.1:8787/actuator"` — `/actuator` is intentionally local-only).
-4. **Grant Full Disk Access** (for the `mac_messages_*` / `mac_contacts_*` read tools); `mac_messages_send` additionally needs **Automation → Messages**, which macOS prompts for on first send:
-   - **System Settings → Privacy & Security → Full Disk Access → `+`** (`Cmd+Shift+G`) → add:
-     ```text
-     ~/.zos-actuator/python/bin/python3.12
-     ```
-   - Isolating the binary to `~/.zos-actuator/python/` ensures Full Disk Access is NOT granted to uv's shared Python interpreter.
-5. **Start the LaunchAgents:**
+   This copies uv's CPython 3.12 directory into `~/.mac-mcp/python/`, installs both `mac-mcp` and `zos-device` into `~/.mac-mcp/venv`, creates `~/.mac-mcp/zos-device.toml` (`chmod 600`), and installs `~/Library/LaunchAgents/dev.lowercaselabs.mac-mcp.plist` (tmux is started lazily by `shell_run` using the resolved `tmux` binary).
+3. **Edit `~/.mac-mcp/zos-device.toml`** and set `url` and `token`.
+4. **Grant Full Disk Access** (for `mac_messages_*` / `mac_contacts_*` reads) to `~/.mac-mcp/python/bin/python3.12`, and import `../mac-mcp/shortcuts/Mac MCP Send Message.shortcut` for 1:1 `mac_messages_send` (group sends require Automation → Messages).
+5. **Start the LaunchAgent:**
    ```bash
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zos.tmux.plist || true
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zos.actuator.plist || true
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.lowercaselabs.mac-mcp.plist || true
    ```
 
 ---
@@ -237,8 +232,8 @@ Attributed to the dedicated `memory-import` client and audited as `memory.import
   ```bash
   ./deploy/backup/backup.sh
   ```
-  Dumps Postgres (`pg_dump -Fc`), encrypts via `/usr/bin/openssl enc -aes-256-cbc -pbkdf2 -salt` using `ZOS_BACKUP_KEY`, saves to `~/Library/Mobile Documents/com~apple~CloudDocs/zos-backups/` (override with `ZOS_BACKUP_DIR`), keeps the newest 14 files, and records metadata (`backup.completed`) shown on `/admin` Overview.
-- **Schedule nightly backups (macOS):** render `deploy/launchd/com.zos.backup.plist` (substituting `{{HOME}}` and `{{ZOS_DIR}}`) into `~/Library/LaunchAgents/com.zos.backup.plist` and load with `launchctl bootstrap`.
+  Dumps Postgres (`pg_dump -Fc`), encrypts via `/usr/bin/openssl enc -aes-256-cbc -pbkdf2 -salt` using `ZOS_BACKUP_KEY`, saves to `ZOS_BACKUP_DIR` (defaults to `/var/backups/zos` on hosted Linux or `./backups`), keeps the newest 14 files, and records metadata (`backup.completed`) shown on `/admin` Overview.
+- **Schedule nightly backups (Linux VM):** `deploy/install.sh` installs `deploy/systemd/zos-backup.service` and `deploy/systemd/zos-backup.timer` (see [HOSTING.md](HOSTING.md)).
 - **Restore into a test or live Postgres container:**
   ```bash
   # Test restore into an isolated container:
@@ -339,7 +334,9 @@ Run checks from `zos/`:
 ```bash
 uv run ruff check
 uv run pytest
-(cd actuator && uv run ruff check && uv run pytest)
+(cd device && uv run ruff check && uv run pytest)
+(cd devices/web && uv run ruff check && uv run pytest)
+(cd ../mac-mcp && uv run ruff check && uv run pytest)
 (cd modules/inbox && uv run ruff check && uv run pytest)
 (cd modules/memory && uv run ruff check && uv run pytest)
 (cd modules/google && uv run ruff check && uv run pytest)

@@ -201,7 +201,7 @@ Run from the server:
     uv run --no-sync zos client add <name> --bearer
   ```
   Pass the returned token as `Authorization: Bearer <token>`.
-- **Attach your Mac or any local MCP server (optional):** Open `/admin/modules` → **Runs on your machine**, add a device, and bridge any local stdio MCP server (such as `zos-mac` or the isolated `web` browser device) over `wss://my-zos.exe.xyz/actuator`. See [DEVICES.md](DEVICES.md).
+- **Attach your Mac or any local MCP server (optional):** Open `/admin/modules` → **Runs on your machine**, add a device, and bridge any local stdio MCP server (such as [`mac-mcp`](../mac-mcp/) or the isolated `web` browser device) over `wss://my-zos.exe.xyz/actuator`. See [DEVICES.md](DEVICES.md).
 
 ---
 

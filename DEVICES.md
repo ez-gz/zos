@@ -75,9 +75,9 @@ Explicit owner tier overrides in **`/admin/policy`** (or `zos policy set`) **alw
 
 ---
 
-## 4. Reference Example: `zos-mac` (`devices/mac/`)
+## 4. Reference Example: `mac-mcp` (`../mac-mcp/`)
 
-`zos-mac` (`zos/devices/mac/`, v0.3.1) is a standalone macOS stdio MCP server for Contacts, full iMessage/SMS, and a shell. ZOS prefixes each tool with the device slug (`mac_`):
+[`mac-mcp`](../mac-mcp/) (`lowercaseLabs/mac-mcp/`, v0.4.0) is a standalone macOS stdio MCP server for Contacts, full iMessage/SMS, and a persistent shell. It works directly with local MCP clients (Claude Code, Codex, Claude Desktop) or behind `zos-device` as ZOS device slug `mac`, where ZOS prefixes each tool with `mac_`:
 
 | Tool | Hint → ZOS tier | What it does |
 |---|---|---|
@@ -86,54 +86,49 @@ Explicit owner tier overrides in **`/admin/policy`** (or `zos policy set`) **alw
 | `messages_threads(limit, since?, query?)` | `readOnlyHint: true` → `read` | Recent conversations, newest first: chat id, display/group name, participants, last message time + snippet, `is_group`, unread count. |
 | `messages_read(chat, limit, before?)` | `readOnlyHint: true` → `read` | One conversation in chronological order (`chat` = chat id, phone/email, or contact id), paginated via `next_before`. |
 | `messages_search(query, handle?, since?, limit)` | `readOnlyHint: true` → `read` | Incremental FTS5 search over `chat.db`; results include `chat_id` for `messages_read`. |
-| `messages_send(to, text)` | none → `external` (approval required) | Sends via macOS Shortcuts (`ZOS Send Message`, recommended for 1:1 handles) or Messages.app AppleScript (`osascript`, required for group `chat_id`s). `to` = phone, email, chat id, or contact id; ambiguous contacts return options instead of guessing. Confirms by polling `chat.db` and reports `sent` / `unconfirmed`, `chat_id`, and `backend`. |
-| `shell_run` | `readOnlyHint: false` → `external` (approval required) | Runs commands in a persistent isolated `tmux -L zos` shell pane. |
+| `messages_send(to, text)` | none → `external` (approval required) | Sends via macOS Shortcuts (`Mac MCP Send Message`, falling back to legacy `ZOS Send Message` if installed) or Messages.app AppleScript (`osascript`, required for group `chat_id`s). `to` = phone, email, chat id, or contact id; ambiguous contacts return options instead of guessing. Confirms by polling `chat.db` and reports `sent` / `unconfirmed`, `chat_id`, and `backend`. |
+| `shell_run` | `readOnlyHint: false` → `external` (approval required) | Runs commands in a persistent isolated `tmux -L mac-mcp` shell pane created lazily on first use (requires `brew install tmux`). |
 
-"Text Jared" workflow for any connected agent: `mac_contacts_search` → (optionally `mac_messages_threads` / `mac_messages_read`) → `mac_messages_send` (approved by you in ZOS). See [`devices/mac/README.md`](devices/mac/README.md).
+"Text Jared" workflow for any connected agent: `mac_contacts_search` → (optionally `mac_messages_threads` / `mac_messages_read`) → `mac_messages_send` (approved by you in ZOS). See [`../mac-mcp/README.md`](../mac-mcp/README.md).
 
-Because `zos-mac` is just a standard stdio MCP server, you can also plug it directly into **Claude Desktop** (without ZOS):
+Because `mac-mcp` is a standalone stdio MCP server, you can also run `./install.sh` (without `--zos`) and connect it directly to Claude Code, Codex, or Claude Desktop:
 
-```json
-{
-  "mcpServers": {
-    "mac": {
-      "command": "/Users/<you>/.zos-actuator/venv/bin/zos-mac"
-    }
-  }
-}
+```bash
+claude mcp add mac -- ~/.mac-mcp/venv/bin/mac-mcp
 ```
 
 ---
 
-## 5. Installing `zos-mac` on Your Mac (Against a Hosted ZOS)
+## 5. Installing `mac-mcp` on Your Mac (Against a Hosted ZOS)
 
-Anyone running their own hosted ZOS (for example `https://my-zos.exe.xyz` on exe.dev) can attach their Mac in a few minutes:
+Anyone running their own hosted ZOS (for example `https://my-zos.exe.xyz` on exe.dev) can attach their Mac as device slug `mac` using `lowercaseLabs/mac-mcp`:
 
 1. **Prerequisites on the Mac:** `brew install uv tmux`.
-2. **Add the device in ZOS:** Open `https://my-zos.exe.xyz/admin/modules` → **Runs on your machine** → add slug `mac` → copy the one-time token (`zos_a_...`).
-3. **Install `zos-device`, `zos-mac`, and the LaunchAgents:**
+2. **Add the device in ZOS:** Open `https://my-zos.exe.xyz/admin/modules` → **Runs on your machine** → add slug **`mac`** → copy the one-time token (`zos_a_...`).
+3. **Install `mac-mcp`, `zos-device`, and the LaunchAgent:**
    ```bash
-   git clone --depth 1 --branch zos-v3.2.8 https://github.com/zamborg/lowercaseLabs.git
-   cd lowercaseLabs/zos
-   ./deploy/launchd/install.sh
+   git clone --depth 1 https://github.com/zamborg/lowercaseLabs.git
+   cd lowercaseLabs/mac-mcp
+   ./install.sh --zos
    ```
-   This provisions a dedicated Python 3.12 interpreter at `~/.zos-actuator/python/bin/python3.12` (so macOS Full Disk Access is scoped strictly to this binary, not shared with other Python scripts), installs both `zos-device` and `zos-mac` into `~/.zos-actuator/venv`, and installs the `com.zos.tmux` and `com.zos.actuator` LaunchAgents.
-4. **Configure `~/.zos-actuator/config.toml` (`chmod 600`):**
+   This provisions a dedicated Python 3.12 interpreter at `~/.mac-mcp/python/bin/python3.12`, installs both `mac-mcp` and `zos-device` into the **same** `~/.mac-mcp/venv`, resolves the absolute `tmux` binary path for lazy `shell_run` session creation (no separate tmux LaunchAgent needed), creates `~/.mac-mcp/zos-device.toml` (`chmod 600`) with a token placeholder, and installs `~/Library/LaunchAgents/dev.lowercaselabs.mac-mcp.plist`.
+4. **Configure `~/.mac-mcp/zos-device.toml` (`chmod 600`):**
    ```toml
    url = "wss://my-zos.exe.xyz/actuator"
    token = "zos_a_YOUR_TOKEN_HERE"
    ```
-   *(The `com.zos.actuator` LaunchAgent launches `zos-device --config ~/.zos-actuator/config.toml -- ~/.zos-actuator/venv/bin/python -m zos_mac --config ~/.zos-actuator/config.toml`, keeping `zos-mac` running under the dedicated interpreter so macOS TCC attributes Full Disk Access to it.)*
+   *(The `dev.lowercaselabs.mac-mcp` LaunchAgent launches `zos-device` and its child `python -m mac_mcp` from the same `~/.mac-mcp/venv`, so macOS TCC attributes Full Disk Access to the single dedicated interpreter `~/.mac-mcp/python/bin/python3.12`.)*
 5. **Grant macOS permissions (TCC) and set up sending:**
-   - **Full Disk Access** (reading Messages & Contacts): **System Settings → Privacy & Security → Full Disk Access** → add `~/.zos-actuator/python/bin/python3.12` (exact resolved path printed by `install.sh`).
-   - **Shortcuts backend (recommended for `mac_messages_send` 1:1 sends):** Import [`devices/mac/shortcuts/ZOS Send Message.shortcut`](devices/mac/shortcuts/ZOS%20Send%20Message.shortcut) (or build it manually — see [`devices/mac/README.md`](devices/mac/README.md)) keeping the exact name `ZOS Send Message`. Under the default `send_backend = "auto"`, `zos-mac` uses it automatically for 1:1 handles; on the first send, click **Always Allow** on Shortcuts' own privacy prompt.
-   - **AppleScript backend (needed for group chats / `chat_id` sends):** Requires **Automation → Messages** (**System Settings → Privacy & Security → Automation → python3.12 → Messages**). Set `send_backend = "shortcuts"` in `~/.zos-actuator/config.toml` to disable AppleScript fallback, or `"applescript"` to force it. Without it, 1:1 Shortcut sends and all reads keep working. ZOS never bypasses TCC.
-6. **Start the LaunchAgents:**
+   - **Full Disk Access** (reading Messages & Contacts): **System Settings → Privacy & Security → Full Disk Access** → add `~/.mac-mcp/python/bin/python3.12` (exact resolved path printed by `install.sh --zos`).
+   - **Shortcuts backend (recommended for `mac_messages_send` 1:1 sends):** Import [`../mac-mcp/shortcuts/Mac MCP Send Message.shortcut`](../mac-mcp/shortcuts/Mac%20MCP%20Send%20Message.shortcut) (or build it manually — see [`../mac-mcp/README.md`](../mac-mcp/README.md)). Existing installs that already have `ZOS Send Message` continue working automatically via fallback. On the first send, click **Always Allow** on Shortcuts' own privacy prompt.
+   - **AppleScript backend (needed for group chats / `chat_id` sends):** Requires **Automation → Messages** (**System Settings → Privacy & Security → Automation → python3.12 → Messages**). Set `send_backend = "shortcuts"` in `~/.mac-mcp/zos-device.toml` to disable AppleScript fallback, or `"applescript"` to force it. Without it, 1:1 Shortcut sends and all reads keep working. ZOS never bypasses TCC.
+6. **Start the LaunchAgent:**
    ```bash
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zos.tmux.plist || true
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zos.actuator.plist || true
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.lowercaselabs.mac-mcp.plist || true
    ```
 7. **Verify:** Refresh `https://my-zos.exe.xyz/admin/modules` — under **Runs on your machine**, `mac` should show **`online`** with **`7`** tools (`mac_contacts_search`, `mac_contacts_get`, `mac_messages_threads`, `mac_messages_read`, `mac_messages_search` at `read` tier; `mac_messages_send` and `mac_shell_run` at `external` tier).
+
+> **Migrating from `com.zos.actuator`:** `./install.sh --zos` detects any legacy `~/Library/LaunchAgents/com.zos.actuator.plist` and prints exact manual migration steps without removing it: boot out `com.zos.actuator` (and `com.zos.tmux` if present), remove their plists, copy your `url` and `token` into `~/.mac-mcp/zos-device.toml`, grant Full Disk Access to `~/.mac-mcp/python/bin/python3.12`, load `dev.lowercaselabs.mac-mcp`, and re-check the Shortcuts **Always Allow** prompt on the first send.
 
 ---
 
@@ -144,7 +139,7 @@ Give your agents a real Chromium browser running on your Mac in a **dedicated, i
 ### Isolation guarantees
 
 - **Completely separate from personal browsers:** Runs Playwright's bundled Chromium (`--browser chromium`, Chrome for Testing) installed under `~/.zos-web/browsers` with a dedicated profile at `~/.zos-web/profile` (`chmod 700`). Never launches system Chrome, never uses `--extension`, and never attaches to your personal Chrome or Safari cookies/passwords.
-- **Separate device & LaunchAgent:** Registered as slug `web` (tools appear as `web_browser_*`) with its own `zos-device` venv, token, and `com.zos.web` LaunchAgent under `~/.zos-web/`. Never touches `~/.zos-actuator` or `com.zos.actuator`.
+- **Separate device & LaunchAgent:** Registered as slug `web` (tools appear as `web_browser_*`) with its own `zos-device` venv, token, and `com.zos.web` LaunchAgent under `~/.zos-web/`. Never touches `~/.mac-mcp` or `dev.lowercaselabs.mac-mcp`.
 - **Hardened flags:** Passes `--no-webmcp` (prevents untrusted websites from injecting WebMCP tools into ZOS) and runs with `"allowUnrestrictedFileAccess": false`, `--ignore-roots`, `--output-dir ~/.zos-web/output`, and `WorkingDirectory = ~/.zos-web/output` (blocks `file://` URLs and restricts file uploads/output strictly to `~/.zos-web/output`).
 
 ### Install & login flow

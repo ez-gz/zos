@@ -57,9 +57,9 @@ zos/
 │   ├── web/                 # authorize + connect-google pages (minimal HTML)
 │   ├── app.py               # ASGI app: /mcp, /actuator (WS), /oauth/*, /healthz
 │   └── cli.py               # `zos` command
-├── actuator/                # standalone `zos-actuator` package, own pyproject
-│   └── src/zos_actuator/{main.py, messages.py, typedstream.py, shell.py}
-├── deploy/{Dockerfile, fly.toml, launchd/*.plist}
+├── device/                  # standalone `zos-device` bridge package, own pyproject
+│   └── src/zos_device/main.py
+├── deploy/{Dockerfile, docker-compose.yml, launchd/install-web.sh, systemd/*}
 └── tests/{unit, integration, e2e}
 ```
 
@@ -71,8 +71,8 @@ zos/
 | `memory_get`, `memory_search` | read | |
 | `memory_put`, `memory_delete` | write | |
 | `mac_messages_search` | read | actuator only |
-| `mac_contacts_search`, `mac_contacts_get`, `mac_messages_threads`, `mac_messages_read` | read | device (`zos-mac` 0.3.0, v3.2.5) |
-| `mac_messages_send` | external | device (`zos-mac` 0.3.1, Shortcuts primary + AppleScript fallback, v3.2.7) |
+| `mac_contacts_search`, `mac_contacts_get`, `mac_messages_threads`, `mac_messages_read` | read | device (`mac-mcp` 0.4.0, standalone in `../mac-mcp/`) |
+| `mac_messages_send` | external | device (`mac-mcp` 0.4.0, Shortcuts primary + AppleScript fallback) |
 | `mac_shell_run` | external | actuator only |
 | `web_browser_snapshot`, `web_browser_take_screenshot`, `web_browser_find`, `web_browser_console_messages`, `web_browser_network_requests`, `web_browser_network_request`, `web_browser_wait_for` | read | device (`web`, `@playwright/mcp@0.0.86`, v3.2.6) |
 | `web_browser_navigate`, `web_browser_click`, `web_browser_type`, `web_browser_fill_form`, `web_browser_file_upload`, `web_browser_evaluate`, … (18 tools) | external | device (`web`, `@playwright/mcp@0.0.86`, v3.2.6) |
@@ -189,11 +189,12 @@ smoke: Claude Code and Codex sign in via browser.
   old one. On disconnect: offline + `list_changed`; in-flight calls fail
   `ACTUATOR_DISCONNECTED_MID_CALL`; later calls to its tools fail
   `ACTUATOR_OFFLINE`.
-- **3.2 `zos-actuator` package:** MCP **server** over a WebSocket it dials;
-  reconnect with jittered backoff; config `~/.zos-actuator/config.toml`
-  (url, token). `zos actuator add mac` creates the `mac` provider row and mints
-  its token (`tokens.provider_id`, kind `actuator`).
-- **3.3 `mac_messages_search`:** local FTS5 index `~/.zos-actuator/messages.db`
+- **3.2 Device bridge & Mac MCP package:** originally built as a combined
+  WebSocket MCP server, now split into `zos/device` (`zos-device` bridge) and
+  standalone `../mac-mcp` (`mac-mcp` stdio MCP server); reconnect with jittered
+  backoff; config `~/.mac-mcp/zos-device.toml` (url, token). `zos device add mac`
+  creates the `mac` provider row and mints its token (`tokens.provider_id`, kind `actuator`).
+- **3.3 `mac_messages_search`:** local FTS5 index `~/.mac-mcp/messages.db`
   synced incrementally by `message.ROWID` from `chat.db`. Open chat.db as
   `file:…/chat.db?mode=ro` with `busy_timeout=2000` (never `immutable=1`).
   Text = `message.text`, else decode `attributedBody` (typedstream → NSString;
@@ -201,20 +202,21 @@ smoke: Claude Code and Codex sign in via browser.
   2001-01-01) → ISO 8601. Returns handle (raw phone/email), is_from_me, date,
   chat identifier, text (capped). Params: `query`, `handle?`, `since?`,
   `limit ≤ 50`. Sync before each search (cheap: new ROWIDs only).
-- **3.4 `mac_shell_run`:** dedicated tmux server `tmux -L zos`, started by
-  its own launchd agent (so commands don't inherit the actuator's Full Disk
-  Access). Per call: global mutex; if `#{pane_current_command}` isn't the
+- **3.4 `mac_shell_run`:** dedicated tmux server `tmux -L mac-mcp`, started
+  lazily on first use via the absolute `tmux` binary resolved at install.
+  Per call: global mutex; if `#{pane_current_command}` isn't the
   shell → `PANE_BUSY` (param `reset=true` sends C-c first); run as
   write CMD to a per-call temp script, then send-keys only
-  `source /tmp/zos/ID.sh >/tmp/zos/ID.out 2>&1; echo $? >/tmp/zos/ID.rc`
+  `source /tmp/mac-mcp/ID.sh >/tmp/mac-mcp/ID.out 2>&1; echo $? >/tmp/mac-mcp/ID.rc`
   (avoids quoting/multiline/`!` hazards, keeps cwd/env); if the pane died
   (e.g. the command ran `exit`), recreate it and report that; wait for RC
   with timeout (default 30s, max 300s); return exit code + output capped at
   32KB (head + tail). Params: `command`, `timeout_s?`, `reset?`.
-- **3.5 Install.** `deploy/launchd/` plists for actuator + tmux, install
-  script. Actuator runs from a venv at a fixed path
-  (`~/.zos-actuator/venv`). Document granting Full Disk Access to that venv's
-  resolved Python binary, and re-granting after Python upgrades. 👤 grant FDA.
+- **3.5 Install.** `../mac-mcp/install.sh --zos` installs LaunchAgent
+  `dev.lowercaselabs.mac-mcp` running `zos-device` + `mac-mcp` from a single
+  venv backed by a dedicated interpreter copy (`~/.mac-mcp/python/bin/python3.12`).
+  Document granting Full Disk Access to that dedicated Python binary, and
+  re-granting only after `--upgrade-python`. 👤 grant FDA.
 - **3.6 Tests:** fixture chat.db built in-test (schema subset, incl. an
   `attributedBody` row); shell tests on a real tmux; e2e with core + a fake
   actuator: SDK client receives `list_changed`, tools appear/disappear,

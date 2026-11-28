@@ -41,7 +41,7 @@ The core holds no domain content. Everything an agent works on reaches it as one
 |---|---|---|---|
 | Connector | someone else | the ZOS core (standard MCP OAuth) | Linear, Atlassian, GitHub |
 | Module | ZOS, in a locked-down container | the module itself, if needed | memory, inbox, gmail, gcal |
-| Device | an MCP server on your hardware that dials in | none (device token) | `zos-mac`, any local stdio MCP server |
+| Device | an MCP server on your hardware that dials in | none (device token) | [`mac-mcp`](../mac-mcp/), any local stdio MCP server |
 
 ## What you get in V3
 
@@ -52,7 +52,7 @@ The core holds no domain content. Everything an agent works on reaches it as one
 - **Excalidraw (optional module)** gives agents and the owner shared, versioned drawings with an offline editor at `/admin/m/excalidraw/`. See [the module guide](modules/excalidraw/README.md).
 - **Files (optional module):** shared POSIX-like filesystem (`files_list/tree/stat/read/write/mkdir/move/copy/delete`, real folders, atomic folder ops, and `skills/<name>/SKILL.md` sync across machines) stored in Postgres with a mobile-friendly file manager at `/admin/m/files/`. See [modules/files/README.md](modules/files/README.md).
 - **Routed remote MCP servers + connector catalog:** connect any Streamable-HTTP remote MCP server (`none`, `bearer`, or `oauth` auth), or install one of 20 verified connector manifests. See [catalog/README.md](catalog/README.md).
-- **Devices (optional):** turn any local stdio MCP server on your Mac or workstation into a ZOS device via `zos-device` (includes `zos-mac` for Messages, Contacts, and persistent tmux shell, plus the isolated `web` Playwright browser device). See [DEVICES.md](DEVICES.md).
+- **Devices (optional):** turn any local stdio MCP server on your Mac or workstation into a ZOS device via `zos-device` (works with standalone [`mac-mcp`](../mac-mcp/) for Messages, Contacts, and persistent tmux shell, plus the isolated `web` Playwright browser device). See [DEVICES.md](DEVICES.md).
 - **Two-layer policy:** visibility (which tools a client sees) plus a per-call allowance chain (allow, escalate to you, or deny).
 - **Async approvals for phones and web clients:** Clients that support MCP elicitation prompt inline; clients that don't (like mobile Claude or ChatGPT) hold approval-gated calls briefly or return a clickable `/admin/approvals/<id>` link so you can inspect the exact arguments on your phone, tap **Approve**, and let the agent retry once.
 - **Owner admin dashboard (`/admin`):** Passphrase-gated, mobile-friendly control panel for provider health, pending approvals, remote MCP servers, clients and tokens, per-tool tiers and per-client policy overrides, and the audit log.
@@ -127,7 +127,7 @@ Point every client at `https://zos.<your-domain>/mcp` (or `http://localhost:8787
 
 - **Modules (memory, inbox, gmail, gcal):** open `/admin/modules` and click **Install**, or run `zos module install <slug>`. For Gmail and Calendar, see the Google appendix in [HOSTING.md](HOSTING.md). After installing, click **Connect** on `/admin/m/gmail/` and `/admin/m/gcal/`.
 - **Remote MCP connectors:** open `/admin/upstreams` and click **Install** on any connector, or run `zos catalog list`.
-- **Devices (`zos-device` + `zos-mac`):** add a device on `/admin/modules` ("Runs on your machine") or run `./deploy/launchd/install.sh` on macOS. See [DEVICES.md](DEVICES.md).
+- **Devices (`zos-device` + `mac-mcp`):** add a device on `/admin/modules` ("Runs on your machine") and run `../mac-mcp/install.sh --zos` on macOS (or `./deploy/launchd/install-web.sh` for the `web` browser device). See [DEVICES.md](DEVICES.md).
 
 New tools appear in clients after they refresh or reconnect their ZOS connector.
 
@@ -158,5 +158,6 @@ A ZOS module is a standalone MCP server (in any language) with a manifest in `ca
 - [TESTING.md](TESTING.md) — Full operations, host migration, backup/restore, and testing runbook
 - [SCHEMA.md](SCHEMA.md) — Postgres schema reference
 - [DECISIONS.md](DECISIONS.md) — Append-only architectural decision log
-- [actuator/README.md](actuator/README.md) — Mac actuator daemon setup and tools
+- [DEVICES.md](DEVICES.md) — Bridging local stdio MCP servers (`mac-mcp`, `web`, or any custom server)
+- [../mac-mcp/README.md](../mac-mcp/README.md) — Standalone Mac MCP server setup and tools
 - [catalog/README.md](catalog/README.md) — Remote MCP connector catalog and manifest format
