@@ -1,0 +1,29 @@
+manifest_version = 2
+slug = "apps"
+name = "Apps"
+version = "0.1.0"
+description = "Host agent-built web apps with an isolated document store for each app."
+
+[runtime]
+kind = "container"
+build = "modules/apps"
+mcp_port = 8081
+mcp_path = "/mcp"
+ui_port = 8082
+
+[storage]
+postgres = true
+
+[network]
+egress = false
+
+[ui]
+title = "Apps"
+path = "/"
+
+[tiers]
+default = "write"
+apps_list = "read"
+apps_get = "read"
+apps_data_get = "read"
+apps_data_query = "read"

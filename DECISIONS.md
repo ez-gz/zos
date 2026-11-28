@@ -284,3 +284,9 @@ Use the MIT-licensed React editor from `@excalidraw/excalidraw` 0.18.1 and a Pyt
 - **Decision:** Added the standard ZOS `.appbar` breadcrumb (`<a class="brand" href="/admin" title="Back to zos admin">{BRAND_MARK}zos</a> / Drawings`) to both the Excalidraw drawings list (`/`) and the editor page (`/d/<id>`), styled as a compact normal-flow flex header (`header.editor-bar`) strictly above `#editor` so it never overlaps the Excalidraw toolbar or canvas on desktop or mobile (`egress = false`, zero external assets). Audited `modules/files` and `modules/tasks`: both already render the identical `.appbar` back-link on every owner HTML page; added explicit test assertions for all three modules plus desktop & mobile non-overlap checks in `modules/excalidraw/tests/test_browser.py`.
 - **Why:** Users could not navigate back to `/admin` from the Excalidraw drawings list or editor.
 - **Impact:** Bumped `excalidraw` to `0.1.1` (`catalog/modules/excalidraw.toml`, `pyproject.toml`, `uv.lock`, MCP server version) and release refs to `zos-v3.2.8`; zero ZOS core (`src/zos/`) changes.
+
+### 2026-11-28 — Host agent-built apps behind an opaque-origin sandbox (v3.3 part B)
+
+A trusted owner page embeds the app under a sandboxed raw URL. Every raw response carries the sandbox policy so a top-level raw visit also gets an opaque origin. Apps receive an injected document-store SDK. A document-bound message port exposes validated operations for the selected app. Postgres serializes per-app mutations so final file totals, document limits and merges hold under concurrent calls. The catalog sets the default tier to write and explicitly names the four read tools.
+
+Version 0.1.0 permits three script/style CDNs and disables popups. An app can disclose its own data or user input by navigating its own frame. Opus accepted that residual risk for 0.1. Serving raw content from a separate origin is future hardening for the admin boundary.

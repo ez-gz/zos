@@ -161,3 +161,5 @@ Every module that stores data **must** ship an owner view under `/admin/m/<slug>
 - **Module `version`** follows SemVer (`MAJOR.MINOR.PATCH`) and is recorded in the `modules` table and `module.installed` / `module.upgraded` audit events.
 
 The [Excalidraw module](modules/excalidraw/README.md) embeds the editor and fonts locally and stores versioned drawings in its private Postgres schema.
+
+The [Apps module](modules/apps/README.md) hosts sandboxed agent-authored HTML behind a trusted owner page. Each app has a scoped JSON document store.
