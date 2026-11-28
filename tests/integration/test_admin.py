@@ -251,6 +251,18 @@ async def test_admin_pages_mutations_audit_privacy_pagination_and_cli_parity(db_
         assert r_clr.status_code == 200
         assert "Cleared override" in r_clr.text
 
+        # These handlers render the result directly. Clearing the last override still opens its group.
+        for action, extra in [("set", {"decision": "allow"}), ("clear", {}), ("tier", {"tier": "read"})]:
+            result = await client.post(
+                "/admin/policy/" + action, data={"csrf_token": csrf, "pattern": "zos_status", **extra},
+            )
+            assert result.status_code == 200
+            assert '<details id="provider-zos" class="policy-provider" open>' in result.text
+            assert 'href="#provider-zos"' in result.text
+        for mode, suffix in [("all", " open"), ("none", "")]:
+            result = await client.get("/admin/policy", params={"open": mode})
+            assert f'<details id="provider-zos" class="policy-provider"{suffix}>' in result.text
+
         # 4. Revoke client via dashboard -> tokens revoked + 401 on /mcp + token.revoked event
         r_rev = await client.post(
             "/admin/clients/revoke",
