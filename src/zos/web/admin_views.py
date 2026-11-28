@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -669,6 +670,9 @@ def render_policy_page(
     *,
     matrix: dict[str, Any],
     csrf_token: str,
+    provider_kinds: dict[str, str],
+    open_groups: str | None = None,
+    posted_tool: str | None = None,
     notice: str | None = None,
     error: str | None = None,
     nav: dict[str, Any] | None = None,
@@ -681,8 +685,7 @@ def render_policy_page(
         f'<th class="client">{_e(c["name"])}<span class="sub">{_e(c["trust_ceiling"])}</span></th>' for c in clients
     )
 
-    tool_rows = []
-    for t in tools:
+    def tool_row(t: dict[str, Any]) -> str:
         hints = [
             h
             for h, on in (("read-only", t["read_only_hint"]), ("destructive", t["destructive_hint"]), ("open-world", t["open_world_hint"]))
@@ -714,16 +717,50 @@ def render_policy_page(
         )
         offline = "" if t["online"] else ' <span class="badge badge-muted">offline</span>'
         sub = " · ".join([_e(t["provider"]), *hints])
-        tool_rows.append(
+        return (
             f'<tr class="{"" if t["online"] else "offline"}">'
             f'<td><code>{_e(t["name"])}</code>{offline}<span class="sub">{sub}</span></td>'
             f"<td>{tier_cell}</td><td>{global_cell}</td>{client_cells}</tr>"
         )
 
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for tool in tools:
+        groups.setdefault(tool["provider"], []).append(tool)
+    online = {slug for slug, rows in groups.items() if any(t["online"] for t in rows)}
+    colgroup = (
+        '<colgroup><col class="tool-col"><col class="tier-col"><col class="decision-col">'
+        + '<col class="decision-col">' * len(clients) + '</colgroup>'
+    )
+    sections = []
+    edited_link = ""
+    for slug in sorted(groups, key=lambda name: (name not in online, name)):
+        rows = groups[slug]
+        tiers = Counter(t["tier"] for t in rows)
+        mix = " · ".join(f"{tiers[tier]} {tier}" for tier, _, _ in _TIERS if tiers[tier])
+        overrides = sum(
+            t["global_override"] is not None or any(cell["explicit"] is not None for cell in t["per_client"])
+            for t in rows
+        )
+        edited = any(t["name"] == posted_tool for t in rows)
+        if edited:
+            edited_link = f'<p class="policy-links"><a href="#provider-{_e(slug)}">View {_e(slug)} tools</a></p>'
+        expanded = edited or open_groups == "all" or (open_groups != "none" and (open_groups == slug or overrides))
+        state = "" if slug in online else _badge("offline")
+        override_badge = _badge(f"{overrides} override{'s' if overrides != 1 else ''}", "info") if overrides else ""
+        sections.append(
+            f'<details id="provider-{_e(slug)}" class="policy-provider"{" open" if expanded else ""}>'
+            f'<summary><strong>{_e(slug)}</strong>'
+            f'<span>{_e(provider_kinds.get(slug, "provider"))}</span>{state}'
+            f'<span>{len(rows)} tool{"s" if len(rows) != 1 else ""}</span><span>{mix}</span>{override_badge}</summary>'
+            f'<div class="scroll-x"><table class="matrix">{colgroup}<thead><tr>'
+            f'<th>Tool</th><th>Tier</th><th class="client">All clients<span class="sub">global</span></th>{client_headers}'
+            f'</tr></thead><tbody>{"".join(tool_row(t) for t in rows)}</tbody></table></div></details>'
+        )
     matrix_html = (
-        f'<div class="panel"><div class="scroll-x"><table class="matrix"><thead><tr>'
-        f'<th>Tool</th><th>Tier</th><th class="client">All clients<span class="sub">global</span></th>{client_headers}'
-        f'</tr></thead><tbody>{"".join(tool_rows) or f"<tr><td colspan={3 + len(clients)} class=empty>No tools registered.</td></tr>"}</tbody></table></div></div>'
+        '<nav class="policy-links" aria-label="Provider sections">'
+        '<a href="/admin/policy?open=all">Expand all</a><a href="/admin/policy?open=none">Collapse all</a></nav>'
+        f'<div class="panel">{"".join(sections)}</div>'
+        if groups else '<div class="panel empty">No tools registered.</div>'
     )
     legend = (
         '<div class="legend">'
@@ -781,9 +818,10 @@ def render_policy_page(
             "Each tool has a tier. Override the decision for every client, or for one client. <em>ask</em> holds the call until you approve it.",
         )
         + _notices(notice, error)
+        + edited_link
         + _section("Tools", matrix_html, meta=str(len(tools)), aside=legend)
         + _section("Pattern rules", f'<div class="vstack">{rules_table}{pattern_form}</div>', meta=str(len(custom_rows)) if custom_rows else "",
-                   desc="Glob patterns apply to tools that match, including ones that appear later.")
+                   desc="Use a pattern such as <code>mac_*</code> for a provider-wide rule, including tools added later.")
     )
     return _layout(title="Tools & policy", active="policy", csrf_token=csrf_token, body=body, nav=nav, wide=True)
 

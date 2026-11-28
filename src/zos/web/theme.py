@@ -303,6 +303,19 @@ a.tile:hover { border-color: var(--border-strong); }
 .seg button.reset:hover { color: var(--err); }
 .seg .ok { --c: var(--ok); } .seg .warn { --c: var(--warn); } .seg .err { --c: var(--err); } .seg .info { --c: var(--info); }
 @media (pointer: coarse) { .seg button { height: 34px; padding: 0 10px; } }
+.policy-links { display: flex; gap: 16px; margin-bottom: 10px; }
+.policy-provider { min-width: 0; scroll-margin-top: 6rem; }
+.policy-provider + .policy-provider { border-top: 1px solid var(--border); }
+.policy-provider > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 12px 16px; color: var(--muted); font-size: 13px; }
+.policy-provider > summary strong { color: var(--fg); font: 600 14px var(--mono); }
+.policy-provider > summary::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.policy-provider[open] > summary::before { transform: rotate(45deg); }
+.policy-provider > summary:hover { background: var(--hover); }
+.policy-provider[open] > summary { border-bottom: 1px solid var(--border); }
+table.matrix { table-layout: fixed; }
+.matrix .tool-col { width: 17rem; }
+.matrix .tier-col, .matrix .decision-col { width: 12rem; }
+table.matrix td:first-child, table.matrix th.client { white-space: normal; overflow-wrap: anywhere; }
 table.matrix th, table.matrix td { padding-left: 12px; padding-right: 12px; }
 table.matrix th:first-child, table.matrix td:first-child { padding-left: 16px; }
 table.matrix td { white-space: nowrap; }
