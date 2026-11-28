@@ -4,6 +4,7 @@ import secrets
 from html import escape
 from urllib.parse import urlencode
 
+from anyio import to_thread
 from psycopg import DataError
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -366,13 +367,13 @@ def create_ui_app(store, *, module_secret):
         name = slug(req.path_params["name"])
         app = await store.get(name)
         base = f"{escape(prefix(req))}/{name}"
-        boot = secrets.token_urlsafe(32)
+        pages = [f["path"] for f in app["files"] if f["mime"] == "text/html"]
         token = csrf_token(req)
         return page(
             req,
             app["title"],
-            f"""<div id="app-host" data-entry="{base}/raw/index.html?_boot={boot}"
- data-boot="{boot}" data-api="{base}/_db" data-csrf="{escape(token)}"></div>
+            f"""<div id="app-host" data-raw="{base}/raw/"
+ data-pages="{escape(json.dumps(pages))}" data-api="{base}/_db" data-csrf="{escape(token)}"></div>
 <iframe id="app-frame" title="{escape(app["title"])}" sandbox="{SANDBOX}" referrerpolicy="no-referrer"></iframe>""",
             app=name,
             token=token,
@@ -387,7 +388,11 @@ def create_ui_app(store, *, module_secret):
         path = req.path_params["path"]
         mime = file_type(path)
         assets = await store.assets(name)
-        body = render_html(path, assets) if mime == "text/html" else assets[path]
+        body = (
+            await to_thread.run_sync(render_html, path, assets)
+            if mime == "text/html"
+            else assets[path]
+        )
         return Response(body, media_type=mime if mime in BINARY else mime + "; charset=utf-8")
 
     async def files(req):

@@ -78,11 +78,12 @@ def render_html(path, assets):
                     css_urls(token.arguments, base)
             elif hasattr(token, "content") and token.content is not None:
                 css_urls(token.content, base)
-        return tinycss2.serialize(tokens)
 
     def css(text, base):
         charge(len(text))
-        return css_urls(tinycss2.parse_component_value_list(text), base)
+        tokens = tinycss2.parse_component_value_list(text)
+        css_urls(tokens, base)
+        return tinycss2.serialize(tokens)
 
     deferred = []
     for tag in page.find_all("script", src=True):
@@ -114,6 +115,10 @@ def render_html(path, assets):
         tag["src"] = embedded(path, tag["src"])
     for tag in page.find_all(style=True):
         tag["style"] = css(tag["style"], path)
+    for tag in page.find_all("a", href=True):
+        target = resolve(path, tag["href"])
+        if target and target.lower().endswith(".html"):
+            tag["data-zos-page"] = target
     script = page.new_tag("script")
     script.string = SDK
     page.head.insert(0, script)

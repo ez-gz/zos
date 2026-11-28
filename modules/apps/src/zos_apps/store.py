@@ -102,7 +102,14 @@ class AppStore:
         model.slug(name)
         if max(len(files), len(delete_paths)) > model.APP_FILES:
             raise ValueError("App limit is 200 files")
-        edits = [model.decode_file(f) for f in files]
+        edits = []
+        total = 0
+        for file in files:
+            edit = model.decode_file(file)
+            total += len(edit[2])
+            if total > model.APP_BYTES:
+                raise ValueError("App exceeds 10 MiB")
+            edits.append(edit)
         paths = [f[0] for f in edits]
         for path in delete_paths:
             model.file_type(path)
