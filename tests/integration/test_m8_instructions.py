@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx2
+import pytest
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -13,13 +14,21 @@ from tests.e2e.helpers import free_port, run_asgi_server
 from zos.app import create_app
 from zos.config import Settings
 from zos.db.queries import create_bearer_client, init_principal_and_space
-from zos.instructions import DEFAULT_MCP_INSTRUCTIONS
+from zos.instructions import DEFAULT_MCP_INSTRUCTIONS, default_mcp_instructions
 
 
-async def test_mcp_initialize_returns_default_instructions(db_pool) -> None:
+@pytest.mark.parametrize(
+    ("display_name", "owner_phrase"),
+    [("Ada Lovelace", "Ada Lovelace's"), ("", "the owner's")],
+)
+async def test_mcp_initialize_returns_default_instructions(
+    db_pool, display_name: str, owner_phrase: str
+) -> None:
     assert len(DEFAULT_MCP_INSTRUCTIONS) < 1200
 
-    init = await init_principal_and_space(db_pool, principal_slug="zubin")
+    init = await init_principal_and_space(
+        db_pool, principal_slug="owner", display_name=display_name
+    )
     client_rec = await create_bearer_client(
         db_pool,
         principal_id=init["principal"]["id"],
@@ -42,7 +51,8 @@ async def test_mcp_initialize_returns_default_instructions(db_pool) -> None:
             ClientSession(r, w) as sess,
         ):
             init_res = await sess.initialize()
-            assert init_res.instructions == DEFAULT_MCP_INSTRUCTIONS
+            assert init_res.instructions == default_mcp_instructions(display_name)
+            assert f"ZOS is {owner_phrase} personal context" in init_res.instructions
             assert init_res.instructions is not None
             assert len(init_res.instructions) < 1200
             for expected in ("memory_search", "memory_list", "memory_put", "external"):
@@ -50,7 +60,7 @@ async def test_mcp_initialize_returns_default_instructions(db_pool) -> None:
 
 
 async def test_mcp_initialize_respects_instructions_file_override(db_pool, tmp_path: Path) -> None:
-    init = await init_principal_and_space(db_pool, principal_slug="zubin")
+    init = await init_principal_and_space(db_pool, principal_slug="owner")
     client_rec = await create_bearer_client(
         db_pool,
         principal_id=init["principal"]["id"],

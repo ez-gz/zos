@@ -115,6 +115,21 @@ async def init_principal_and_space(
     }
 
 
+async def get_owner_display_name(
+    pool: AsyncConnectionPool[AsyncConnection[DictRow]],
+) -> str | None:
+    """Display name of the owner principal (first by created_at), or None if unset/absent."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT display_name FROM principals ORDER BY created_at ASC LIMIT 1"
+        )
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    name = str(row["display_name"] or "").strip()
+    return name or None
+
+
 async def get_principal_and_space(
     pool: AsyncConnectionPool[AsyncConnection[DictRow]],
     principal_slug: str | None = None,
