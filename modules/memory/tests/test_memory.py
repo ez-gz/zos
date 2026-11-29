@@ -38,7 +38,7 @@ SECRET = "memory-test-secret-0123456789"
 
 
 def _db_url() -> str:
-    return os.environ.get("ZOS_TEST_DATABASE_URL", DEFAULT_TEST_DB)
+    return os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DB)
 
 
 def _free_port() -> int:
