@@ -15,6 +15,8 @@ Release notes covering changes since `zos-v3.2.8`.
   - `shell_run` resolves an absolute `tmux` path at install and lazily starts `tmux -L mac-mcp` on first use.
   - Shipped freshly signed `mac-mcp/shortcuts/Mac MCP Send Message.shortcut` while keeping automatic fallback to an existing `ZOS Send Message` Shortcut.
 - **Removed dead laptop-hosting launchd files:** Deleted `zos/deploy/launchd/com.zos.{actuator,tmux,cloudflared,backup}.plist` and `zos/deploy/launchd/install.sh` along with laptop tunnel/backup docs. Kept `install-web.sh`, `devices/web/`, `deploy/backup/{backup,restore}.sh`, and `deploy/systemd/zos-backup.*`.
+- **Owner-neutral MCP instructions:** The default `instructions` sent in `initialize` now name the owner principal's `display_name` (falling back to "the owner") instead of a hardcoded name. They're resolved at startup, so restart after renaming the owner. `ZOS_INSTRUCTIONS_FILE` still overrides them.
+- **Installer hardening:** `deploy/install.sh` now requires digest pins for `ZOS_IMAGE_EXCALIDRAW` and `ZOS_IMAGE_APPS`, like the other module images. CI and module tests use `TEST_DATABASE_URL` consistently.
 - **Docs alignment:** Updated release refs to `zos-v3.3.0`, fixed `/admin/audit` → `/admin/activity` in `HOSTING.md` and `zos-approvals-and-policy`, and marked legacy V1/V2 planning docs (`RESUME.md`, `V2.md`, `PLAN.md`) as historical.
 
 ## Upgrade notes
