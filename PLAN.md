@@ -1,6 +1,8 @@
 # ZOS — Plan (V1)
 
-Status: **V3 released** (`zos-v3.0.0`, 2026-11-26). This document describes the original V1 design. In V3, memory and Google moved out of the core into modules, and the core is the control plane only. See the "Final shape" section of [V2.md](V2.md) and [HOSTING.md](HOSTING.md). V1 shipped 2026-11-25. Architecture direction for V2+ (installable modules, files, chat, skills): [V2.md](V2.md). Schema: [SCHEMA.md](SCHEMA.md). Operations & testing runbook: [TESTING.md](TESTING.md). Decision log: [DECISIONS.md](DECISIONS.md). Earlier runtime-shaped notes are archived in `later/`.
+> **Historical (original V1 architecture spec):** ZOS is now on V3 (`zos-v3.3.0`), where memory and Google are standalone container modules, `mac-mcp` is a standalone sibling package, and core is the control plane only. See [README.md](README.md), [HOSTING.md](HOSTING.md), [MODULES.md](MODULES.md), and [DEVICES.md](DEVICES.md).
+
+Schema: [SCHEMA.md](SCHEMA.md). Operations & testing runbook: [TESTING.md](TESTING.md). Decision log: [DECISIONS.md](DECISIONS.md). Earlier runtime-shaped notes are archived in `later/`.
 
 ## What ZOS is
 

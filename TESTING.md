@@ -1,7 +1,7 @@
-# ZOS V1 — Operations & Testing Runbook
+# ZOS — Operations & Testing Runbook
 
-Complete runbook for deploying, configuring, operating, backing up, and testing ZOS V1.
-For a conceptual overview and quickstart, start with [README.md](README.md).
+Complete runbook for configuring, operating, backing up, migrating, and testing ZOS.
+For hosted Linux setup, start with [HOSTING.md](HOSTING.md); for an overview, see [README.md](README.md).
 
 ---
 
@@ -29,7 +29,7 @@ From the `zos/` directory:
    docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
    ```
 
-3. **Initialize principal, space, memory provider, and default tool tiers:**
+3. **Initialize principal, space, and built-in tool tiers:**
    ```bash
    docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
      uv run --no-sync zos init --principal owner --display-name "Owner"
@@ -51,34 +51,20 @@ See [HOSTING.md — Appendix: Optional Google Modules](HOSTING.md#appendix--opti
 
 ---
 
-## 3. Public Exposure (Cloudflare Named Tunnel + Access)
+## 3. Public Exposure (Hosted Edge & Abuse Protections)
 
-To reach ZOS from ChatGPT, phone Claude, or other remote clients at `https://zos.<your-domain>`:
+For hosted Linux deployments, prefer [`HOSTING.md`](HOSTING.md) (`deploy/install.sh --edge exe | caddy | cloudflared`), which configures the single-source path allowlist (`deploy/caddy/Caddyfile.allowlist`: `/mcp`, `/mcp/*`, `/.well-known/*`, `/oauth/*`, `/admin`, `/admin/*`, `/connect/*`, `/actuator`, returning `404` for `/healthz` and all other paths).
 
-1. **Update `.env` and recreate:**
-   - `ZOS_BASE_URL=https://zos.<your-domain>` (enables `Secure` cookies, HTTPS redirect derivation, and RFC 8707 OAuth resource binding).
-   - `ZOS_ALLOWED_REDIRECT_HOSTS=chatgpt.com` (default is empty = loopback only; comma-separated external HTTPS hosts allowed at `/oauth/register`).
-   - Recreate `zos`:
-     ```bash
-     docker compose --env-file .env -f deploy/docker-compose.yml up -d --force-recreate zos
-     ```
-2. **Add the HTTPS Google callback** (`https://zos.<your-domain>/connect/google/callback`) in Google Cloud Console if using Google.
-3. **Configure `cloudflared` ingress allowlist:**
-   - Copy `deploy/cloudflared/config.yml.example` to `~/.cloudflared/config.yml` and substitute `<TUNNEL-UUID>`, `<HOME>`, and `zos.<your-domain>`.
-   - Only `/mcp`, `/.well-known/*`, `/oauth/*`, `/admin*`, and `/connect/*` are routed to `http://localhost:8787`. `/actuator` and `/healthz` return `404` on the public internet.
-   - For production Linux hosting, use `deploy/docker-compose.cloudflared.yml` (see [HOSTING.md](HOSTING.md)).
-4. **Add Cloudflare Access (Zero Trust) on browser-only owner paths:**
-   - Protect with an email allow policy:
-     - `zos.<your-domain>/admin*`
-     - `zos.<your-domain>/oauth/authorize`
-     - `zos.<your-domain>/connect/*`
-   - Leave machine-to-machine OAuth & MCP paths **bypassing Access** so clients can discover, register, exchange tokens, and call tools:
-     - `zos.<your-domain>/mcp`
-     - `zos.<your-domain>/.well-known/*`
-     - `zos.<your-domain>/oauth/register`
-     - `zos.<your-domain>/oauth/token`
-5. **Active abuse protections:**
-   - Shared global passphrase rate limiter (5 failures/min, 20/hr, exponential backoff, audited as `auth.failed`) across `/admin/login`, `/oauth/authorize`, `/connect/google`, and `/connect/<slug>`.
+Key settings when running behind HTTPS (`https://my-zos.exe.xyz` or `https://zos.<your-domain>`):
+
+1. **HTTPS base URL & OAuth redirect allowlist:**
+   - Set `ZOS_BASE_URL=https://zos.<your-domain>` (enables `Secure` cookies, HTTPS redirect derivation, and RFC 8707 OAuth resource binding).
+   - Loopback hosts plus `chatgpt.com`, `claude.ai`, and `agent.meta.ai` are allowed by default; additional redirect hosts can be approved interactively on `/admin/clients` or configured via `ZOS_ALLOWED_REDIRECT_HOSTS`.
+2. **Cloudflare Tunnel (optional):**
+   - For containerized token mode on Linux, run `deploy/install.sh --edge cloudflared` (`deploy/docker-compose.cloudflared.yml` — see [HOSTING.md](HOSTING.md)).
+   - If using Cloudflare Access (Zero Trust) on browser-only owner paths (`/admin*`, `/oauth/authorize`, `/connect/*`), leave `/mcp`, `/.well-known/*`, `/oauth/register`, `/oauth/token`, and `/actuator` bypassing Access so clients and devices can connect.
+3. **Active abuse protections:**
+   - Shared global passphrase rate limiter (5 failures/min, 20/hr, exponential backoff, audited as `auth.failed`) across `/admin/login`, `/oauth/authorize`, and `/connect/<slug>`.
    - `/oauth/register` rate-limited (default 10/hr) and capped at 50 active OAuth clients (`ZOS_DCR_MAX_PER_HOUR`, `ZOS_MAX_OAUTH_CLIENTS`).
 
 ---
@@ -237,12 +223,12 @@ Attributed to the dedicated `memory-import` client and audited as `memory.import
 - **Restore into a test or live Postgres container:**
   ```bash
   # Test restore into an isolated container:
-  ./deploy/backup/restore.sh ~/Library/Mobile\ Documents/com~apple~CloudDocs/zos-backups/zos-backup-<ts>.dump.enc \
+  ./deploy/backup/restore.sh /var/backups/zos/zos-backup-<ts>.dump.enc \
     --container zos-pg-test --db zos_restore_test --user zos
 
   # Restore into live compose Postgres (stop zos first):
   docker compose --env-file .env -f deploy/docker-compose.yml stop zos
-  ./deploy/backup/restore.sh ~/Library/Mobile\ Documents/com~apple~CloudDocs/zos-backups/zos-backup-<ts>.dump.enc
+  ./deploy/backup/restore.sh /var/backups/zos/zos-backup-<ts>.dump.enc
   docker compose --env-file .env -f deploy/docker-compose.yml start zos
   ```
 
@@ -340,4 +326,8 @@ uv run pytest
 (cd modules/inbox && uv run ruff check && uv run pytest)
 (cd modules/memory && uv run ruff check && uv run pytest)
 (cd modules/google && uv run ruff check && uv run pytest)
+(cd modules/tasks && uv run ruff check && uv run pytest)
+(cd modules/files && uv run ruff check && uv run pytest)
+(cd modules/excalidraw && uv run ruff check && uv run pytest)
+(cd modules/apps && uv run ruff check && uv run pytest)
 ```

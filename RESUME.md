@@ -1,5 +1,7 @@
 # ZOS — Current Status & Handoff
 
+> **Historical (V1 snapshot):** This handoff note captures the original V1 milestone and is superseded by V3 (`zos-v3.3.0`). For current status, hosting, and architecture, see [README.md](README.md), [HOSTING.md](HOSTING.md), and [DECISIONS.md](DECISIONS.md).
+
 Read [README.md](README.md) for the user-facing overview and [PLAN.md](PLAN.md) for architecture details.
 
 ## What exists now (V1 shipped)

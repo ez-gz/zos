@@ -52,9 +52,9 @@ zos/
 │   ├── router/              # registry, naming, routing, sessions, zos_status
 │   ├── policy/              # tiers, decisions, annotations, elicitation
 │   ├── audit.py
-│   ├── providers/{base.py, memory.py, google/, actuator.py}
+│   ├── providers/{base.py, actuator.py, mcp_upstream.py, upstream_manager.py}
 │   ├── vault.py
-│   ├── web/                 # authorize + connect-google pages (minimal HTML)
+│   ├── web/                 # /admin UI, OAuth authorize, and connector callbacks
 │   ├── app.py               # ASGI app: /mcp, /actuator (WS), /oauth/*, /healthz
 │   └── cli.py               # `zos` command
 ├── device/                  # standalone `zos-device` bridge package, own pyproject
@@ -80,6 +80,8 @@ zos/
 | `gcal_create_event`, `gcal_update_event`, `gcal_delete_event` | external | |
 | `gmail_search`, `gmail_read` | read | |
 | `gmail_send` | external | |
+| `apps_list`, `apps_get`, `apps_data_get`, `apps_data_query` | read | module (`apps` 0.1.0, v3.3.0) |
+| `apps_write`, `apps_delete`, `apps_data_put`, `apps_data_delete` | write | module (`apps` 0.1.0, v3.3.0) |
 
 Annotations: tier sets `readOnlyHint` (read → true) and `openWorldHint`
 (external → true); providers declare `destructiveHint` per tool (e.g.
@@ -256,3 +258,12 @@ All milestone checks pass; Claude Code and Codex both connect via OAuth and
 see the same memory, Mac tools (while the actuator runs), and Google tools;
 every call is in `events`; DECISIONS.md is current; nothing from `later/`
 was built.
+
+---
+
+## V3.3 (`zos-v3.3.0`)
+
+- **Part A — Standalone `mac-mcp` (v0.4.0):** carved the Mac MCP server out into sibling `lowercaseLabs/mac-mcp/` (`mac_mcp` package, `mac-mcp` CLI, `~/.mac-mcp/`, `dev.lowercaselabs.mac-mcp` single-venv LaunchAgent, lazy `tmux -L mac-mcp` with resolved absolute `tmux` binary, signed `Mac MCP Send Message.shortcut` with legacy `ZOS Send Message` fallback, own CI `.github/workflows/mac-mcp.yml`). Removed dead laptop-hosting launchd plists (`com.zos.{actuator,tmux,cloudflared,backup}.plist` and `deploy/launchd/install.sh`).
+- **Part B — `apps` module (v0.1.0):** container module (`modules/apps/`, `catalog/modules/apps.toml`, `egress = false`) hosting agent-authored HTML/CSS/JS apps in opaque-origin sandboxed iframes behind `/admin/m/apps/` with an injected `window.zos.db` JSON document store and 8 signed MCP tools (`apps_*`, `apps_data_*`).
+- **Part C — Agent Skills (`zos/skills/`):** 6 client-side Agent Skills (`zos-host-setup`, `zos-connect-client`, `zos-add-device`, `zos-approvals-and-policy`, `zos-build-app`, `zos-develop`) for Claude Code and Codex, validated by `tests/test_skills.py`.
+- **Part D — Grouped `/admin/policy` UI:** native no-JS collapsible `<details>` sections grouped by provider slug (online first, then alphabetical) with provider kind, offline badge, tool count, tier mix, overrides count, aligned fixed-width columns, and `?open=all|none|<slug>`.

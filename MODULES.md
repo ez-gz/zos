@@ -157,9 +157,5 @@ Every module that stores data **must** ship an owner view under `/admin/m/<slug>
 
 - **`manifest_version = 2`** covers Module Contract v1 and additive v1.x extensions (`v1.1` adds `[storage].extensions` with a shared `extensions` schema for trusted Postgres extensions such as `pg_trgm`). Breaking changes require `manifest_version = 3`.
 - **Caller envelope (`zos/caller`, `X-ZOS-Caller`)** is frozen for Contract v1; any breaking wire change will use a new key/header version while supporting v1 during migration.
-- **First-party reference modules:** `modules/inbox/` (async mailboxes), `modules/memory/` (Postgres FTS + `pg_trgm` shared memory), `modules/google/` (`gmail` & `gcal` OAuth modules), and `modules/tasks/` (personal todo list for the human owner at `/admin/m/tasks/`).
+- **First-party reference modules:** `modules/inbox/` (async mailboxes), `modules/memory/` (Postgres FTS + `pg_trgm` shared memory), `modules/google/` (`gmail` & `gcal` OAuth modules), `modules/tasks/` (personal todo list at `/admin/m/tasks/`), `modules/files/` (POSIX-like shared filesystem at `/admin/m/files/`), [`modules/excalidraw/`](modules/excalidraw/README.md) (offline self-hosted Excalidraw whiteboards with versioned edits at `/admin/m/excalidraw/`), and [`modules/apps/`](modules/apps/README.md) (sandboxed agent-authored web apps with an isolated `window.zos.db` JSON document store at `/admin/m/apps/`).
 - **Module `version`** follows SemVer (`MAJOR.MINOR.PATCH`) and is recorded in the `modules` table and `module.installed` / `module.upgraded` audit events.
-
-The [Excalidraw module](modules/excalidraw/README.md) embeds the editor and fonts locally and stores versioned drawings in its private Postgres schema.
-
-The [Apps module](modules/apps/README.md) hosts sandboxed agent-authored HTML behind a trusted owner page. Each app has a scoped JSON document store.
