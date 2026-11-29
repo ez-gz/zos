@@ -179,6 +179,8 @@ validate_digest_image "ZOS_IMAGE_GMAIL" "${ZOS_IMAGE_GMAIL:-}"
 validate_digest_image "ZOS_IMAGE_GCAL" "${ZOS_IMAGE_GCAL:-}"
 validate_digest_image "ZOS_IMAGE_TASKS" "${ZOS_IMAGE_TASKS:-}"
 validate_digest_image "ZOS_IMAGE_FILES" "${ZOS_IMAGE_FILES:-}"
+validate_digest_image "ZOS_IMAGE_EXCALIDRAW" "${ZOS_IMAGE_EXCALIDRAW:-}"
+validate_digest_image "ZOS_IMAGE_APPS" "${ZOS_IMAGE_APPS:-}"
 
 # ── 1. Install prerequisites & Docker Engine (Ubuntu 24.04) ────────────────
 install_docker() {

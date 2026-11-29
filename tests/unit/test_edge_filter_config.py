@@ -143,3 +143,40 @@ def test_install_script_syntax_and_exe_edge_persistence(tmp_path: Path) -> None:
         ["--edge", "exe"],
     )
     assert r4 == {"EDGE": "exe", "DOMAIN": "", "REF": "zos-v3.1.1", "SOURCE": ""}
+
+
+def test_install_script_validates_every_zos_image_var() -> None:
+    """Every ZOS_IMAGE_* env var pinned by install.sh has a validate_digest_image check."""
+    text = (DEPLOY_DIR / "install.sh").read_text(encoding="utf-8")
+    validated = set(re.findall(r'^validate_digest_image\s+"(ZOS_IMAGE_[A-Z0-9_]+)"', text, flags=re.MULTILINE))
+    pinned = set(re.findall(r'\(\s*"[a-z0-9_-]+"\s*,\s*"(ZOS_IMAGE_[A-Z0-9_]+)"\s*\)', text)) | {"ZOS_IMAGE_CORE"}
+    assert pinned, "Expected ZOS_IMAGE_* mappings in install.sh"
+    assert {"ZOS_IMAGE_CORE", "ZOS_IMAGE_EXCALIDRAW", "ZOS_IMAGE_APPS"} <= validated
+    assert pinned <= validated, f"Unvalidated ZOS_IMAGE_* vars in install.sh: {sorted(pinned - validated)}"
+
+    # Exercise validate_digest_image directly against unpinned and digest-pinned values.
+    lines = text.splitlines()
+    start_idx = next(i for i, line in enumerate(lines) if "validate_digest_image()" in line)
+    end_idx = next(i for i, line in enumerate(lines) if "install_docker()" in line)
+    snippet = "\n".join(["set -euo pipefail", *lines[start_idx:end_idx]])
+
+    good_digest = "ghcr.io/zamborg/zos-apps@sha256:" + ("a" * 64)
+    ok = subprocess.run(
+        ["bash", "-c", snippet],
+        env={"PATH": "/usr/bin:/bin", "ZOS_IMAGE_EXCALIDRAW": good_digest, "ZOS_IMAGE_APPS": good_digest},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stderr
+
+    for var in ("ZOS_IMAGE_EXCALIDRAW", "ZOS_IMAGE_APPS"):
+        bad = subprocess.run(
+            ["bash", "-c", snippet],
+            env={"PATH": "/usr/bin:/bin", var: "ghcr.io/zamborg/zos-apps:latest"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad.returncode == 2
+        assert var in bad.stderr and "digest-pinned" in bad.stderr
