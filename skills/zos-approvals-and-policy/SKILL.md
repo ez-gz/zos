@@ -40,7 +40,7 @@ ZOS enforces a two-layer policy engine server-side before forwarding any tool ca
 
 ## 4. Audit log
 
-Every tool call, auth failure, policy change, and approval decision is recorded in the append-only `events` table (viewable at `/admin/audit`). Raw tool arguments are **never** stored — only their SHA-256 `args_digest`.
+Every tool call, auth failure, policy change, and approval decision is recorded in the append-only `events` table (viewable at `/admin/activity`). Raw tool arguments are **never** stored — only their SHA-256 `args_digest`.
 
 ## 5. Judgment rules
 

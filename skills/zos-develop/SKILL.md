@@ -21,8 +21,8 @@ Start a disposable Postgres 17 test container on `127.0.0.1:55432` (never touch 
 
 ```bash
 # Core (from zos/)
-ZOS_TEST_DATABASE_URL=postgresql://zos:zos@127.0.0.1:55432/zos_test uv run ruff check
-ZOS_TEST_DATABASE_URL=postgresql://zos:zos@127.0.0.1:55432/zos_test uv run pytest
+TEST_DATABASE_URL=postgresql://zos:zos@127.0.0.1:55432/zos_test uv run ruff check
+TEST_DATABASE_URL=postgresql://zos:zos@127.0.0.1:55432/zos_test uv run pytest
 
 # Device bridge, web device, standalone mac-mcp, and modules
 (cd zos/device && uv run ruff check && uv run pytest)

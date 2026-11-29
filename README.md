@@ -2,7 +2,7 @@
 
 **A personal, self-hosted context and MCP routing layer shared by every AI agent you use.**
 
-> **Status: V3** (`zos-v3.2.8`). One owner per deployment, self-hosted on any small Linux server ([HOSTING.md](HOSTING.md)). It's in daily personal use and is not a hosted product.
+> **Status: V3** (`zos-v3.3.0`). One owner per deployment, self-hosted on any small Linux server ([HOSTING.md](HOSTING.md)). It's in daily personal use and is not a hosted product.
 
 ## Why ZOS exists
 
@@ -31,8 +31,8 @@ Most AI tools fragment your workplace: Claude Code has one memory folder, Codex 
                 ▼              ▼         ▼
            Connectors       Modules    Devices
           (remote MCPs,   (containers  (dial in:
-           catalog of 20)  ZOS runs)    Mac actuator)
-                           memory · inbox · gmail · gcal
+           catalog of 20)  ZOS runs)    mac-mcp, web, …)
+                           memory · inbox · tasks · files · excalidraw · apps · gmail · gcal
 ```
 
 The core holds no domain content. Everything an agent works on reaches it as one of three kinds of upstream, and all three look the same to clients:
@@ -40,8 +40,8 @@ The core holds no domain content. Everything an agent works on reaches it as one
 | Kind | Who runs it | Who does its OAuth | Examples |
 |---|---|---|---|
 | Connector | someone else | the ZOS core (standard MCP OAuth) | Linear, Atlassian, GitHub |
-| Module | ZOS, in a locked-down container | the module itself, if needed | memory, inbox, gmail, gcal |
-| Device | an MCP server on your hardware that dials in | none (device token) | [`mac-mcp`](../mac-mcp/), any local stdio MCP server |
+| Module | ZOS, in a locked-down container | the module itself, if needed | memory, inbox, tasks, files, excalidraw, apps, gmail, gcal |
+| Device | an MCP server on your hardware that dials in | none (device token) | [`mac-mcp`](../mac-mcp/), `web` browser, any local stdio MCP server |
 
 ## What you get in V3
 
@@ -49,14 +49,16 @@ The core holds no domain content. Everything an agent works on reaches it as one
 - **Inbox (module, installed by default):** async, email-like mailboxes shared between you (`owner`), `general`, and each connected agent. The owner view at `/admin/m/inbox/` shows every mailbox.
 - **Tasks (optional module):** personal todo list for the human owner (`tasks_list/get/add/update/complete`) with a mobile-friendly Today/todo-list view at `/admin/m/tasks/` (Overdue / Today / Upcoming / No date + Done).
 - **Gmail & Google Calendar (optional modules):** `gmail_*` and `gcal_*`. Each module connects to Google from its own owner page with narrowly scoped, encrypted credentials.
-- **Excalidraw (optional module)** gives agents and the owner shared, versioned drawings with an offline editor at `/admin/m/excalidraw/`. See [the module guide](modules/excalidraw/README.md).
+- **Excalidraw (optional module):** shared, versioned drawings with an offline editor at `/admin/m/excalidraw/`. See [modules/excalidraw/README.md](modules/excalidraw/README.md).
 - **Files (optional module):** shared POSIX-like filesystem (`files_list/tree/stat/read/write/mkdir/move/copy/delete`, real folders, atomic folder ops, and `skills/<name>/SKILL.md` sync across machines) stored in Postgres with a mobile-friendly file manager at `/admin/m/files/`. See [modules/files/README.md](modules/files/README.md).
+- **Apps (optional module):** sandboxed personal web apps published by agents (`apps_write`, `apps_list`, `apps_get`, `apps_delete`) with an injected `window.zos.db` document store shared with `apps_data_*` tools and hosted behind owner auth at `/admin/m/apps/`. See [modules/apps/README.md](modules/apps/README.md).
 - **Routed remote MCP servers + connector catalog:** connect any Streamable-HTTP remote MCP server (`none`, `bearer`, or `oauth` auth), or install one of 20 verified connector manifests. See [catalog/README.md](catalog/README.md).
-- **Devices (optional):** turn any local stdio MCP server on your Mac or workstation into a ZOS device via `zos-device` (works with standalone [`mac-mcp`](../mac-mcp/) for Messages, Contacts, and persistent tmux shell, plus the isolated `web` Playwright browser device). See [DEVICES.md](DEVICES.md).
+- **Devices (optional):** turn any local stdio MCP server on your Mac or workstation into a ZOS device via `zos-device` — works with standalone [`mac-mcp`](../mac-mcp/) (`lowercaseLabs/mac-mcp`, for Contacts, Messages, and persistent tmux shell) and the isolated `web` Playwright browser device. See [DEVICES.md](DEVICES.md).
+- **Agent Skills ([`skills/`](skills/README.md)):** client-side Agent Skills for Claude Code and Codex covering host setup, client onboarding, adding devices, approvals/policy, building apps, and ZOS development.
 - **Two-layer policy:** visibility (which tools a client sees) plus a per-call allowance chain (allow, escalate to you, or deny).
 - **Async approvals for phones and web clients:** Clients that support MCP elicitation prompt inline; clients that don't (like mobile Claude or ChatGPT) hold approval-gated calls briefly or return a clickable `/admin/approvals/<id>` link so you can inspect the exact arguments on your phone, tap **Approve**, and let the agent retry once.
-- **Owner admin dashboard (`/admin`):** Passphrase-gated, mobile-friendly control panel for provider health, pending approvals, remote MCP servers, clients and tokens, per-tool tiers and per-client policy overrides, and the audit log.
-- **Encrypted nightly backups:** Automated `pg_dump` + AES-256-CBC backups (`deploy/backup/backup.sh`) with a tested restore script and last-backup status on `/admin`.
+- **Owner admin dashboard (`/admin`):** Passphrase-gated, mobile-friendly control panel for provider health, pending approvals, modules & devices, remote MCP servers, clients and tokens, provider-grouped collapsible tools & policy (`/admin/policy`), and the audit log (`/admin/activity`).
+- **Encrypted nightly backups:** Automated `pg_dump` + AES-256-CBC backups (`deploy/backup/backup.sh` + `deploy/systemd/zos-backup.timer` on Linux hosts) with a tested restore script and last-backup status on `/admin`.
 
 ## Quickstart
 
@@ -96,36 +98,28 @@ curl -s http://127.0.0.1:8787/healthz | python3 -m json.tool
 
 Open **`http://localhost:8787/admin`** and sign in with your owner passphrase.
 
-### 2. Expose remotely with Cloudflare Tunnel + Access (optional)
+### 2. Connect your clients
 
-To connect ChatGPT, mobile Claude, or remote devices at `https://zos.<your-domain>`:
-
-1. In `.env`, set `ZOS_BASE_URL=https://zos.<your-domain>`, then recreate `zos`. The redirect-host allowlist already includes `chatgpt.com`, `claude.ai`, and `agent.meta.ai`. Other agents that are rejected show up on `/admin/clients` with an **Allow** button.
-2. Copy `deploy/cloudflared/config.yml.example` to `~/.cloudflared/config.yml` and fill in your `<TUNNEL-UUID>`, `<HOME>`, and `zos.<your-domain>`. Only ZOS's own paths are exposed, and `/healthz` stays local.
-3. Optionally, put **Cloudflare Access** in front of the browser-only owner paths (`/admin*`, `/oauth/authorize`) as defense in depth. ZOS's own passphrase, signed cookie, CSRF, and rate limits already protect them.
-
-### 3. Connect your clients
-
-Point every client at `https://zos.<your-domain>/mcp` (or `http://localhost:8787/mcp` locally):
+For public HTTPS hosting (`--edge exe`, `caddy`, or `cloudflared`), follow [HOSTING.md](HOSTING.md). Point every client at `https://my-zos.exe.xyz/mcp` (or `http://localhost:8787/mcp` locally):
 
 - **Claude Code:**
   ```bash
-  claude mcp add --transport http zos https://zos.<your-domain>/mcp
+  claude mcp add --transport http zos https://my-zos.exe.xyz/mcp
   ```
 - **Codex:**
   ```bash
-  codex mcp add zos --url https://zos.<your-domain>/mcp
+  codex mcp add zos --url https://my-zos.exe.xyz/mcp
   ```
-- **ChatGPT & mobile Claude:** add a custom MCP connector pointing at `https://zos.<your-domain>/mcp` and sign in via OAuth in your browser.
+- **ChatGPT & mobile Claude:** add a custom MCP connector pointing at `https://my-zos.exe.xyz/mcp` and sign in via OAuth in your browser.
 - **Headless / bearer fallback:** mint a static bearer token with:
   ```bash
   docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
     uv run --no-sync zos client add my-client --bearer
   ```
 
-### 4. Optional add-ons
+### 3. Optional add-ons
 
-- **Modules (memory, inbox, gmail, gcal):** open `/admin/modules` and click **Install**, or run `zos module install <slug>`. For Gmail and Calendar, see the Google appendix in [HOSTING.md](HOSTING.md). After installing, click **Connect** on `/admin/m/gmail/` and `/admin/m/gcal/`.
+- **Modules (`memory`, `inbox`, `tasks`, `files`, `excalidraw`, `apps`, `gmail`, `gcal`):** open `/admin/modules` and click **Install**, or run `zos module install <slug>`. For Gmail and Calendar, see the Google appendix in [HOSTING.md](HOSTING.md). After installing, click **Connect** on `/admin/m/gmail/` and `/admin/m/gcal/`.
 - **Remote MCP connectors:** open `/admin/upstreams` and click **Install** on any connector, or run `zos catalog list`.
 - **Devices (`zos-device` + `mac-mcp`):** add a device on `/admin/modules` ("Runs on your machine") and run `../mac-mcp/install.sh --zos` on macOS (or `./deploy/launchd/install-web.sh` for the `web` browser device). See [DEVICES.md](DEVICES.md).
 
@@ -146,7 +140,7 @@ A ZOS module is a standalone MCP server (in any language) with a manifest in `ca
 - **Server-enforced confirmation:** Approval happens inside ZOS — via MCP elicitation when supported, or via CSRF-protected `/admin/approvals/<id>` otherwise. Pending tool arguments are encrypted with AES-256-GCM at rest and purged immediately once decided or expired.
 - **Encrypted credential vault:** Upstream OAuth tokens and bearer secrets are encrypted with AES-256-GCM using `ZOS_SECRET_KEY` (never stored in plaintext and never exposed to agents).
 - **Append-only audit log:** Every tool call, auth failure, policy change, and approval decision is logged to `events` using SHA-256 argument digests — raw tool arguments are never stored in the audit log.
-- **Defense in depth:** Global passphrase rate limiting across all login/connect forms, DCR redirect host allowlist and client caps, `127.0.0.1`-only container port bindings, and a dedicated Python binary for Mac actuator Full Disk Access.
+- **Defense in depth:** Global passphrase rate limiting across all login/connect forms, DCR redirect host allowlist and client caps, `127.0.0.1`-only container port bindings, and a dedicated Python binary for `mac-mcp` Full Disk Access.
 
 ## Further reading
 
