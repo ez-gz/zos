@@ -8,6 +8,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anyio
 import httpx2
 import mcp_types as types
 from mcp.client.session import ClientSession
@@ -30,7 +31,7 @@ from zos.config import Settings
 from zos.db.queries import init_principal_and_space
 from zos.policy.approvals import ISSUER_PENDING_APPROVAL
 from zos.providers.base import DownstreamMCPContext, current_downstream_mcp
-from zos.providers.mcp_upstream import McpUpstreamProvider
+from zos.providers.mcp_upstream import McpUpstreamProvider, _is_pre_send_error
 from zos.router import SessionTracker
 from zos.vault import CredentialVault, generate_secret_key
 
@@ -288,6 +289,115 @@ async def test_no_double_execution_on_mid_call_drop_and_retry_for_read_or_pre_se
         assert res_presend.is_error is False
         assert "ok:send_msg:2" in res_presend.content[0].text
         assert executed.get("send_msg") == 2
+
+
+async def test_closed_resource_error_after_execution_runs_once_and_dead_stream_reconnects_first(
+    db_pool: Any,
+) -> None:
+    """Receive-side ClosedResourceError after write execution must NOT retry; dead stream reconnects before send."""
+    assert _is_pre_send_error(anyio.ClosedResourceError()) is False
+    assert _is_pre_send_error(anyio.BrokenResourceError()) is False
+    assert _is_pre_send_error(httpx2.ConnectError("refused")) is True
+    assert _is_pre_send_error(httpx2.ConnectTimeout("timeout")) is True
+    assert _is_pre_send_error(ConnectionRefusedError("refused")) is True
+
+    init = await init_principal_and_space(db_pool, principal_slug="owner")
+    client_res = await AdminService(db_pool).register_bearer_client(name="closed-res-client")
+    ctx = CallContext(
+        principal_id=init["principal"]["id"],
+        principal_slug="owner",
+        space_id=init["space"]["id"],
+        space_slug="main",
+        client_id=client_res["client"]["id"],
+        client_name="closed-res-client",
+        client_kind="bearer",
+        token_id=client_res["token_id"],
+        trust_ceiling="owner",
+        scopes=("mcp",),
+    )
+
+    executed: dict[str, int] = {}
+    drop_after_exec: dict[str, int] = {}
+    outage_state: dict[str, bool] = {"down": False}
+    up_port = free_port()
+
+    provider = McpUpstreamProvider(
+        namespace="closedres",
+        url=f"http://127.0.0.1:{up_port}/mcp",
+        token_source=None,
+        sessions=SessionTracker(),
+        connect_timeout_s=5.0,
+        ping_interval_s=30.0,
+        reconnect_base_s=0.05,
+        reconnect_max_s=0.1,
+    )
+
+    async with run_asgi_server(
+        _build_faulty_upstream_app(
+            executed=executed,
+            drop_after_exec=drop_after_exec,
+            outage_state=outage_state,
+        ),
+        port=up_port,
+    ):
+        try:
+            assert await provider.ensure_connected(broadcast_on_change=False)
+            real_session = provider._session
+            assert real_session is not None
+
+            # 1. Execute write tool on the real upstream, then simulate receive-side ClosedResourceError
+            class _ExecThenClosedReceiveSession:
+                async def call_tool(self, raw_name: str, args: dict[str, Any], meta: Any = None) -> Any:
+                    await real_session.call_tool(raw_name, args, meta=meta)
+                    raise anyio.ClosedResourceError()
+
+            provider._session = _ExecThenClosedReceiveSession()  # type: ignore[assignment]
+            tok = current_downstream_mcp.set(
+                DownstreamMCPContext(
+                    server_session=None,
+                    request_id="req-closed-recv",
+                    call_ctx=ctx,
+                    exposed_tool="closedres_send_msg",
+                    tier="write",
+                )
+            )
+            try:
+                res = await provider.call_tool("send_msg", {"body": "once-only"}, ctx)
+            finally:
+                current_downstream_mcp.reset(tok)
+
+            assert res.is_error is True
+            assert "UPSTREAM_DISCONNECTED_MID_CALL" in res.content[0].text
+            assert executed.get("send_msg") == 1
+
+            # Wait for background reconnect to restore a fresh live session
+            await _wait_until(lambda: provider.is_online())
+
+            # 2. If the local stream is ALREADY closed BEFORE calling a write tool,
+            # `_session_is_alive()` detects it pre-send, reconnects FIRST, and executes once cleanly!
+            assert provider._write_stream is not None
+            provider._write_stream.close()
+            assert provider._session_is_alive() is False
+
+            tok2 = current_downstream_mcp.set(
+                DownstreamMCPContext(
+                    server_session=None,
+                    request_id="req-dead-before-send",
+                    call_ctx=ctx,
+                    exposed_tool="closedres_send_msg",
+                    tier="write",
+                )
+            )
+            try:
+                res2 = await provider.call_tool("send_msg", {"body": "after-dead-stream"}, ctx)
+            finally:
+                current_downstream_mcp.reset(tok2)
+
+            assert res2.is_error is False
+            assert "ok:send_msg:2" in res2.content[0].text
+            assert executed.get("send_msg") == 2
+        finally:
+            await provider.aclose()
 
 
 async def test_upstream_keepalive_marks_offline_and_reconnects_in_background() -> None:

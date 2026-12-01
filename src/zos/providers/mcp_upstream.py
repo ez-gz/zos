@@ -17,7 +17,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any, cast
 from uuid import UUID
 
-import anyio
 import httpx2
 import mcp_types as types
 from mcp.client.session import ClientRequestContext, ClientSession, IncomingMessage
@@ -47,8 +46,31 @@ UPSTREAM_RECONNECT_BASE_SECONDS = 1.0
 UPSTREAM_RECONNECT_MAX_SECONDS = 30.0
 
 
+def _stream_is_closed(stream: Any) -> bool:
+    """Return True if an anyio stream (or MCP ContextSend/ReceiveStream wrapper) is closed."""
+    cur = stream
+    while cur is not None:
+        if getattr(cur, "_closed", False):
+            return True
+        state = getattr(cur, "_state", None)
+        if state is not None and (
+            getattr(state, "open_send_channels", 1) == 0
+            or getattr(state, "open_receive_channels", 1) == 0
+        ):
+            return True
+        cur = getattr(cur, "_inner", None)
+    return False
+
+
 def _is_pre_send_error(exc: BaseException) -> bool:
-    """Return True only when `exc` clearly occurred before the HTTP request was sent upstream."""
+    """Return True only when `exc` clearly occurred before the HTTP request was sent upstream.
+
+    Only connection-establishment errors qualify (`httpx2.ConnectError`, `httpx2.ConnectTimeout`,
+    `ConnectionRefusedError`). Stream close/broken errors (`ClosedResourceError`,
+    `BrokenResourceError`) are intentionally excluded because the MCP client can surface them
+    when the response stream closes after the request has already been sent and executed.
+    When in doubt, do not retry.
+    """
     stack: list[BaseException] = [exc]
     seen: set[int] = set()
     while stack:
@@ -62,8 +84,6 @@ def _is_pre_send_error(exc: BaseException) -> bool:
                 httpx2.ConnectError,
                 httpx2.ConnectTimeout,
                 ConnectionRefusedError,
-                anyio.ClosedResourceError,
-                anyio.BrokenResourceError,
             ),
         ):
             return True
@@ -221,6 +241,8 @@ class McpUpstreamProvider:
         self._reconnect_max_s = max(self._reconnect_base_s, float(reconnect_max_s))
 
         self._session: ClientSession | None = None
+        self._read_stream: Any = None
+        self._write_stream: Any = None
         self._auth: _UpstreamBearerAuth | None = None
         self._tools: list[ProviderTool] = []
         self._local_to_raw: dict[str, str] = {}
@@ -296,6 +318,16 @@ class McpUpstreamProvider:
             and self._session is not None
         )
 
+    def _session_is_alive(self) -> bool:
+        """True only when the session, its background task, and transport streams are open."""
+        if not self.is_online():
+            return False
+        if self._session_task is not None and self._session_task.done():
+            return False
+        if _stream_is_closed(self._write_stream):
+            return False
+        return not _stream_is_closed(self._read_stream)
+
     def _build_http_client(self, auth: httpx2.Auth | None) -> httpx2.AsyncClient:
         if self._http_client_factory is not None:
             return self._http_client_factory(auth)
@@ -312,8 +344,7 @@ class McpUpstreamProvider:
 
         async with self._connect_lock:
             if (
-                self._session is not None
-                and self._last_connect_ok
+                self._session_is_alive()
                 and self._session_task is not None
                 and not self._session_task.done()
             ):
@@ -426,6 +457,8 @@ class McpUpstreamProvider:
         self._ready_event = None
         self._session_task = None
         self._session = None
+        self._read_stream = None
+        self._write_stream = None
         self._auth = None
         if stop_ev is not None:
             stop_ev.set()
@@ -468,6 +501,8 @@ class McpUpstreamProvider:
                             "Failed applying manifest tiers for '%s': %s", self._namespace, exc
                         )
                 self._session = session
+                self._read_stream = read_s
+                self._write_stream = write_s
                 self._last_connect_ok = True
                 self._needs_reconnect = False
                 self._last_error = None
@@ -514,6 +549,8 @@ class McpUpstreamProvider:
             was_ready = ready_event.is_set()
             was_online = self._last_connect_ok
             self._session = None
+            self._read_stream = None
+            self._write_stream = None
             self._last_connect_ok = False
             if not was_ready:
                 ready_event.set()
@@ -666,7 +703,7 @@ class McpUpstreamProvider:
         ctx: CallContext,
     ) -> types.CallToolResult:
         for attempt in range(2):
-            if not self.is_online():
+            if not self._session_is_alive():
                 connected = await self.ensure_connected(broadcast_on_change=True)
                 if not connected:
                     err = self._last_error or f"upstream '{self._namespace}' is unreachable"
