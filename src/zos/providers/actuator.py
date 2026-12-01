@@ -222,6 +222,12 @@ class ActuatorManager:
         self.ping_timeout_s = ping_timeout_s
         self._providers: dict[str, ActuatorProvider] = {}
 
+    def get_provider(self, slug: str) -> ActuatorProvider | None:
+        return self._providers.get(slug)
+
+    def registered_slugs(self) -> list[str]:
+        return list(self._providers.keys())
+
     def get_or_create_provider(self, slug: str, provider_id: UUID | None = None) -> ActuatorProvider:
         existing = self._providers.get(slug)
         if existing is not None:
@@ -235,32 +241,43 @@ class ActuatorManager:
         """Ensure an enabled device is registered in the provider registry (offline until it dials in)."""
         return self.get_or_create_provider(slug, provider_id=provider_id)
 
-    async def disconnect_device(self, slug: str, *, reason: str = "Device token rotated") -> None:
+    async def disconnect_device(
+        self,
+        slug: str,
+        *,
+        reason: str = "Device token rotated",
+        broadcast: bool = True,
+    ) -> bool:
         """Close any active WebSocket for `slug` without removing it from the registry."""
         provider = self._providers.get(slug)
         if provider is None:
-            return
+            return False
         was_online = await provider.disconnect(reason=reason)
-        if was_online:
+        if broadcast and was_online:
             await self.sessions.broadcast_tools_changed()
+        return was_online
 
-    async def disable_device(self, slug: str) -> None:
+    async def disable_device(self, slug: str, *, broadcast: bool = True) -> bool:
         """Close any active WebSocket and unregister a disabled device so its tools disappear."""
         provider = self._providers.pop(slug, None)
         self.registry.unregister(slug)
         if provider is not None:
             was_online = await provider.disconnect(reason="Device disabled")
-            if was_online:
+            if broadcast and was_online:
                 await self.sessions.broadcast_tools_changed()
+            return was_online
+        return False
 
-    async def remove_device(self, slug: str) -> None:
+    async def remove_device(self, slug: str, *, broadcast: bool = True) -> bool:
         """Close any active WebSocket and unregister a removed device."""
         provider = self._providers.pop(slug, None)
         self.registry.unregister(slug)
         if provider is not None:
             was_online = await provider.disconnect(reason="Device removed")
-            if was_online:
+            if broadcast and was_online:
                 await self.sessions.broadcast_tools_changed()
+            return was_online
+        return False
 
     async def load_registered_actuators(self) -> None:
         """Pre-register persisted actuator providers as offline so zos_status reports them."""

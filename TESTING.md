@@ -290,11 +290,10 @@ Verified end-to-end portability runbook (non-superuser Postgres role + encrypted
    ```
 
 5. **Bring up installed container modules on the new host:**
-   - For each installed module in `modules` (e.g. `inbox`), point its manifest in `catalog/modules/<slug>.toml` at a digest-pinned registry image (`image = "ghcr.io/zamborg/zos-<slug>@sha256:<64-hex>"`, or local `build = "modules/<slug>"`), then run **Upgrade** from `/admin/modules` (or via CLI followed by a `zos` restart):
+   - For each installed module in `modules` (e.g. `inbox`), point its manifest in `catalog/modules/<slug>.toml` at a digest-pinned registry image (`image = "ghcr.io/zamborg/zos-<slug>@sha256:<64-hex>"`, or local `build = "modules/<slug>"`), then run **Upgrade** from `/admin/modules` or via CLI (changes sync live to ZOS without restarting):
      ```bash
      docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
        uv run --no-sync zos module upgrade inbox
-     docker compose --env-file .env -f deploy/docker-compose.yml restart zos
      ```
    - `upgrade` pulls/builds the image, provisions the `mod_<slug>` Postgres role, transfers ownership of restored tables/sequences in `mod_<slug>` to `mod_<slug>`, preserves `ZOS_MODULE_SECRET` and owner tier/policy overrides, and starts the container on `zos_modules`.
 

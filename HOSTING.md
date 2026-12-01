@@ -288,8 +288,8 @@ Gmail and Google Calendar run as two isolated egress modules (`gmail` and `gcal`
      docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
        uv run --no-sync zos module install gcal \
        --config GOOGLE_CLIENT_ID=<id> --config GOOGLE_CLIENT_SECRET=<secret>
-     docker compose --env-file .env -f deploy/docker-compose.yml restart zos
      ```
+     CLI module changes sync live to the running ZOS server via Postgres `LISTEN/NOTIFY` (no restart needed).
 3. **👤 Connect in your browser:**
    - Open `https://my-zos.exe.xyz/admin/m/gmail/` and click **Connect Gmail**.
    - Open `https://my-zos.exe.xyz/admin/m/gcal/` and click **Connect Google Calendar** (you can also switch between `api` REST v3 and `mcp` Calendar MCP backends on this page).

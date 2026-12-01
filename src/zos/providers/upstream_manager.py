@@ -731,7 +731,17 @@ class UpstreamManager:
 
         await asyncio.gather(*(_safe_connect(e) for e in entries), return_exceptions=True)
 
-    async def hot_register_from_row(self, row: dict[str, Any], *, connect: bool = True) -> _ManagedUpstream:
+    def managed_slugs(self) -> list[str]:
+        """Return the currently managed remote upstream slugs."""
+        return list(self._managed.keys())
+
+    async def hot_register_from_row(
+        self,
+        row: dict[str, Any],
+        *,
+        connect: bool = True,
+        broadcast: bool = True,
+    ) -> _ManagedUpstream:
         """Hot-register (or replace) a remote upstream in the live registry and broadcast list_changed."""
         slug = str(row["slug"])
         async with self._lock:
@@ -751,19 +761,28 @@ class UpstreamManager:
             entry.auth_mode == "none"
             or (entry.token_source is not None and entry.token_source.has_credential())
         ):
-            with contextlib.suppress(Exception):
+            try:
                 await entry.provider.ensure_connected(broadcast_on_change=False)
+            except Exception as exc:
+                logger.warning("Remote upstream '%s' failed initial connect: %s", slug, exc)
 
-        await self.sessions.broadcast_tools_changed()
+        if broadcast:
+            await self.sessions.broadcast_tools_changed()
         return entry
 
-    async def hot_update_bearer_token(self, slug: str, credential_id: UUID) -> None:
+    async def hot_update_bearer_token(
+        self,
+        slug: str,
+        credential_id: UUID,
+        *,
+        broadcast: bool = True,
+    ) -> None:
         """Hot-attach a newly saved bearer credential, reconnect upstream, and broadcast list_changed."""
         entry = self._managed.get(slug)
         if entry is None:
             row = await get_remote_upstream(self.pool, slug=slug)
             if row is not None:
-                await self.hot_register_from_row(row, connect=True)
+                await self.hot_register_from_row(row, connect=True, broadcast=broadcast)
             return
 
         entry.credential_id = credential_id
@@ -771,9 +790,12 @@ class UpstreamManager:
             entry.token_source.set_credential_id(credential_id)
         entry.provider.clear_needs_reconnect()
         await entry.provider.disconnect(broadcast_on_change=False)
-        with contextlib.suppress(Exception):
+        try:
             await entry.provider.ensure_connected(broadcast_on_change=False)
-        await self.sessions.broadcast_tools_changed()
+        except Exception as exc:
+            logger.warning("Remote upstream '%s' failed reconnect after token update: %s", slug, exc)
+        if broadcast:
+            await self.sessions.broadcast_tools_changed()
 
     async def hot_disconnect(self, slug: str) -> None:
         """Disconnect live upstream session, clear credentials in memory, and broadcast list_changed."""
@@ -790,7 +812,7 @@ class UpstreamManager:
         await entry.provider.disconnect(broadcast_on_change=False)
         await self.sessions.broadcast_tools_changed()
 
-    async def hot_remove(self, slug: str) -> None:
+    async def hot_remove(self, slug: str, *, broadcast: bool = True) -> None:
         """Unregister and close a removed remote upstream and broadcast list_changed."""
         await self._cancel_pending_flow(slug)
         async with self._lock:
@@ -799,7 +821,8 @@ class UpstreamManager:
         if old is not None:
             with contextlib.suppress(Exception):
                 await old.provider.aclose()
-        await self.sessions.broadcast_tools_changed()
+        if broadcast:
+            await self.sessions.broadcast_tools_changed()
 
     async def aclose(self) -> None:
         """Clean shutdown hook called from ASGI lifespan exit."""

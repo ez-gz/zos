@@ -23,6 +23,7 @@ from zos.db import open_pool, run_migrations
 from zos.db.queries import init_principal_and_space
 from zos.importers import IMPORTERS, dumps_jsonl
 from zos.modules import ModuleManager
+from zos.sync import notify_change
 
 app = typer.Typer(name="zos", help="ZOS MCP router administration CLI.", no_args_is_help=True)
 client_app = typer.Typer(help="Manage MCP clients.")
@@ -276,10 +277,12 @@ def actuator_add_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await AdminService(pool).add_device(
+            res = await AdminService(pool).add_device(
                 slug=slug,
                 principal_slug=principal,
             )
+            await notify_change(pool, kind="device", slug=res["provider"]["slug"], action="add")
+            return res
 
     try:
         res = asyncio.run(_run())
@@ -322,10 +325,12 @@ def device_rotate_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await AdminService(pool).rotate_device_token(
+            res = await AdminService(pool).rotate_device_token(
                 slug=slug,
                 principal_slug=principal,
             )
+            await notify_change(pool, kind="device", slug=slug, action="rotate")
+            return res
 
     try:
         res = asyncio.run(_run())
@@ -347,7 +352,9 @@ def device_disable_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await AdminService(pool).disable_device(slug=slug, principal_slug=principal)
+            row = await AdminService(pool).disable_device(slug=slug, principal_slug=principal)
+            await notify_change(pool, kind="device", slug=row["slug"], action="disable")
+            return row
 
     try:
         row = asyncio.run(_run())
@@ -367,7 +374,9 @@ def device_enable_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await AdminService(pool).enable_device(slug=slug, principal_slug=principal)
+            row = await AdminService(pool).enable_device(slug=slug, principal_slug=principal)
+            await notify_change(pool, kind="device", slug=row["slug"], action="enable")
+            return row
 
     try:
         row = asyncio.run(_run())
@@ -387,7 +396,9 @@ def device_remove_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await AdminService(pool).remove_device(slug=slug, principal_slug=principal)
+            res = await AdminService(pool).remove_device(slug=slug, principal_slug=principal)
+            await notify_change(pool, kind="device", slug=res["slug"], action="remove")
+            return res
 
     try:
         res = asyncio.run(_run())
@@ -413,13 +424,15 @@ def upstream_add_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await AdminService(pool).add_remote_upstream(
+            row = await AdminService(pool).add_remote_upstream(
                 slug=slug,
                 url=url,
                 auth_mode=auth,
                 default_tier=default_tier,
                 principal_slug=principal,
             )
+            await notify_change(pool, kind="provider", slug=row["slug"], action="add")
+            return row
 
     try:
         row = asyncio.run(_run())
@@ -450,12 +463,14 @@ def upstream_set_token_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await AdminService(pool).set_upstream_bearer_token(
+            res = await AdminService(pool).set_upstream_bearer_token(
                 slug=slug,
                 token=token,
                 secret_key=s.zos_secret_key,
                 principal_slug=principal,
             )
+            await notify_change(pool, kind="provider", slug=res["slug"], action="set_token")
+            return res
 
     try:
         res = asyncio.run(_run())
@@ -542,10 +557,12 @@ def upstream_remove_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await AdminService(pool).remove_remote_upstream(
+            res = await AdminService(pool).remove_remote_upstream(
                 slug=slug,
                 principal_slug=principal,
             )
+            await notify_change(pool, kind="provider", slug=res["slug"], action="remove")
+            return res
 
     try:
         res = asyncio.run(_run())
@@ -587,6 +604,7 @@ def catalog_install_cmd(
                 catalog_dir=s.catalog_dir,
                 principal_slug=principal,
             )
+            await notify_change(pool, kind="provider", slug=res["provider"]["slug"], action="install")
         return s.zos_base_url.rstrip("/"), res
 
     try:
@@ -666,12 +684,14 @@ def module_install_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await ModuleManager(pool, s).install(
+            res = await ModuleManager(pool, s).install(
                 slug,
                 config_values=parsed_cfg,
                 principal_slug=principal,
                 wait_ready=False,
             )
+            await notify_change(pool, kind="provider", slug=res["module"]["slug"], action="install")
+            return res
 
     try:
         res = asyncio.run(_run())
@@ -700,11 +720,13 @@ def module_upgrade_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await ModuleManager(pool, s).upgrade(
+            mod = await ModuleManager(pool, s).upgrade(
                 slug,
                 principal_slug=principal,
                 wait_ready=False,
             )
+            await notify_change(pool, kind="provider", slug=mod["slug"], action="upgrade")
+            return mod
 
     try:
         mod = asyncio.run(_run())
@@ -731,12 +753,14 @@ def module_attach_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await ModuleManager(pool, s).attach(
+            mod = await ModuleManager(pool, s).attach(
                 slug,
                 mcp_url=url,
                 ui_url=ui_url,
                 principal_slug=principal,
             )
+            await notify_change(pool, kind="provider", slug=mod["slug"], action="attach")
+            return mod
 
     try:
         mod = asyncio.run(_run())
@@ -758,7 +782,9 @@ def module_disable_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await ModuleManager(pool, s).disable(slug, principal_slug=principal)
+            mod = await ModuleManager(pool, s).disable(slug, principal_slug=principal)
+            await notify_change(pool, kind="provider", slug=mod["slug"], action="disable")
+            return mod
 
     try:
         mod = asyncio.run(_run())
@@ -778,11 +804,13 @@ def module_enable_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await ModuleManager(pool, s).enable(
+            mod = await ModuleManager(pool, s).enable(
                 slug,
                 principal_slug=principal,
                 wait_ready=False,
             )
+            await notify_change(pool, kind="provider", slug=mod["slug"], action="enable")
+            return mod
 
     try:
         mod = asyncio.run(_run())
@@ -806,11 +834,13 @@ def module_uninstall_cmd(
     async def _run() -> dict:
         s = _settings()
         async with open_pool(s.database_url) as pool:
-            return await ModuleManager(pool, s).uninstall(
+            res = await ModuleManager(pool, s).uninstall(
                 slug,
                 purge=purge,
                 principal_slug=principal,
             )
+            await notify_change(pool, kind="provider", slug=res["slug"], action="uninstall")
+            return res
 
     try:
         res = asyncio.run(_run())

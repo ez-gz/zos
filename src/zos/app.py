@@ -50,6 +50,7 @@ from zos.providers.base import ToolProvider
 from zos.providers.mcp_upstream import HttpClientFactory, McpUpstreamProvider
 from zos.providers.upstream_manager import UpstreamManager
 from zos.router import ProviderRegistry, SessionTracker, ToolRouter
+from zos.sync import ProviderSyncListener
 from zos.web.admin import create_admin_routes
 
 logger = logging.getLogger(__name__)
@@ -115,6 +116,7 @@ class ZosRuntime:
     upstream_manager: UpstreamManager
     approval_manager: ApprovalManager
     module_manager: ModuleManager
+    sync_listener: ProviderSyncListener
 
 
 def _extract_call_context(rctx: Any) -> CallContext:
@@ -250,6 +252,15 @@ def create_app(
         host=module_host,
         upstream_manager=upstream_manager,
     )
+    sync_listener = ProviderSyncListener(
+        database_url=cfg.database_url,
+        pool=pool,
+        settings=cfg,
+        upstream_manager=upstream_manager,
+        actuator_manager=actuator_manager,
+        mcp_server=mcp_server,
+        sessions=sessions,
+    )
 
     runtime = ZosRuntime(
         settings=cfg,
@@ -263,6 +274,7 @@ def create_app(
         upstream_manager=upstream_manager,
         approval_manager=approval_manager,
         module_manager=module_manager,
+        sync_listener=sync_listener,
     )
 
     @contextlib.asynccontextmanager
@@ -296,7 +308,6 @@ def create_app(
 
             await seed_allowed_redirect_hosts(pool, cfg.allowed_redirect_hosts)
             if not cfg.instructions_file.strip():
-                # Resolved once at startup; renaming the owner takes effect after a restart.
                 mcp_server.instructions = load_mcp_instructions(
                     owner_display_name=await get_owner_display_name(pool)
                 )
@@ -307,9 +318,12 @@ def create_app(
                 if isinstance(provider, McpUpstreamProvider):
                     extra_closables.append(provider)
 
+            await sync_listener.start()
             async with session_manager.run():
                 yield
         finally:
+            with contextlib.suppress(Exception):
+                await sync_listener.stop()
             with contextlib.suppress(Exception):
                 await upstream_manager.aclose()
             for upstream in extra_closables:
