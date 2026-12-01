@@ -389,8 +389,14 @@ class McpUpstreamProvider:
             ):
                 self._needs_reconnect = True
                 if self._on_auth_failed is not None:
-                    with contextlib.suppress(Exception):
+                    try:
                         await self._on_auth_failed(err_msg)
+                    except Exception as cb_exc:
+                        logger.warning(
+                            "Failed recording needs_reconnect for upstream '%s': %s",
+                            self._namespace,
+                            cb_exc,
+                        )
             logger.warning("Upstream MCP '%s' connection error: %s", self._namespace, err_msg)
         finally:
             was_ready = ready_event.is_set()
@@ -401,8 +407,14 @@ class McpUpstreamProvider:
                 ready_event.set()
             elif was_online and not stop_event.is_set():
                 # Unexpected mid-session drop -> notify downstream clients
-                with contextlib.suppress(Exception):
+                try:
                     await self.sessions.broadcast_tools_changed()
+                except Exception as b_exc:
+                    logger.warning(
+                        "Failed broadcasting tools/list_changed after drop of '%s': %s",
+                        self._namespace,
+                        b_exc,
+                    )
 
     async def _on_upstream_message(self, message: IncomingMessage) -> None:
         if isinstance(message, types.ToolListChangedNotification):
@@ -422,8 +434,14 @@ class McpUpstreamProvider:
                 namespace=self._namespace,
             )
             if self._on_tools_updated is not None:
-                with contextlib.suppress(Exception):
+                try:
                     await self._on_tools_updated(list(self._tools))
+                except Exception as tier_exc:
+                    logger.warning(
+                        "Failed applying manifest tiers for '%s' on tools refresh: %s",
+                        self._namespace,
+                        tier_exc,
+                    )
             await self.sessions.broadcast_tools_changed()
         except Exception as exc:
             logger.warning("Failed refreshing tool list from upstream '%s': %s", self._namespace, exc)
@@ -606,8 +624,14 @@ class McpUpstreamProvider:
                     self._needs_reconnect = True
                     self._last_error = msg
                     if self._on_auth_failed is not None:
-                        with contextlib.suppress(Exception):
+                        try:
                             await self._on_auth_failed(msg)
+                        except Exception as cb_exc:
+                            logger.warning(
+                                "Failed recording needs_reconnect for upstream '%s': %s",
+                                self._namespace,
+                                cb_exc,
+                            )
                     await self.disconnect(broadcast_on_change=True)
                     return types.CallToolResult(
                         content=[types.TextContent(type="text", text=f"UPSTREAM_AUTH_FAILED: {msg}")],

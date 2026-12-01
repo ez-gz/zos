@@ -340,7 +340,8 @@ class DockerModuleHost:
 
             image_ref, image_pin = await self._ensure_image(client, manifest)
 
-            # Remove stale container with same name if present
+            # Gracefully stop and remove any existing container only after the new image is ready.
+            await client.post(f"/containers/{quote(cname, safe='')}/stop", params={"t": "5"})
             await client.delete(f"/containers/{quote(cname, safe='')}", params={"force": "true", "v": "true"})
 
             spec = self.build_container_spec(manifest, image_ref=image_ref, env=full_env)
@@ -441,7 +442,8 @@ class DockerModuleHost:
         *,
         env: dict[str, str],
     ) -> InstalledModule:
-        await self.uninstall(slug, purge=False)
+        # Build/pull the new image before stopping or removing the running container so an
+        # image pull/build error leaves the existing container intact.
         return await self.install(manifest, config, env=env)
 
 

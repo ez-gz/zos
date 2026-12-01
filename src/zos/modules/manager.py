@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from pathlib import Path
 from typing import Any
@@ -139,14 +138,24 @@ class ModuleManager:
         provider = self.upstream_manager.get_provider(slug)
         if provider is None:
             return
-        for _ in range(attempts):
+        last_exc: Exception | None = None
+        for attempt in range(attempts):
             if provider.is_online():
                 return
-            with contextlib.suppress(Exception):
+            try:
                 ok = await provider.ensure_connected(broadcast_on_change=False)
                 if ok:
                     return
-            await asyncio.sleep(delay_s)
+            except Exception as exc:
+                last_exc = exc
+            if attempt + 1 < attempts:
+                await asyncio.sleep(delay_s)
+        logger.warning(
+            "Module '%s' did not become reachable after %d attempt(s): %s",
+            slug,
+            attempts,
+            last_exc or provider.last_error or "unreachable",
+        )
 
     def _provider_extra_config(self, manifest: ModuleManifest) -> dict[str, Any]:
         return {
@@ -590,7 +599,7 @@ class ModuleManager:
 
         if mod["upstream_id"] is not None and self.upstream_manager is not None:
             up_row = await get_remote_upstream(self.pool, slug=clean_slug, principal_id=p["id"])
-            if up_row is not None:
+            if up_row is not None and up_row.get("enabled", True):
                 await self.upstream_manager.hot_register_from_row(up_row, connect=False)
                 if wait_ready:
                     await self._connect_with_retry(clean_slug)
@@ -673,7 +682,11 @@ class ModuleManager:
                 extensions=manifest.storage.extensions,
             )
 
+        is_disabled = mod.get("disabled_at") is not None or mod.get("status") == "disabled"
         installed = await self.host.upgrade(clean_slug, manifest, saved_cfg, env=env)
+        if is_disabled:
+            # Preserve disabled state: keep the upgraded container stopped until explicitly enabled.
+            await self.host.stop(clean_slug)
         async with self.pool.connection() as conn:
             cur = await conn.execute(
                 """
@@ -727,9 +740,9 @@ class ModuleManager:
                 manifest=manifest,
             )
 
-        if mod["upstream_id"] is not None and self.upstream_manager is not None:
+        if not is_disabled and mod["upstream_id"] is not None and self.upstream_manager is not None:
             up_row = await get_remote_upstream(self.pool, slug=clean_slug, principal_id=p["id"])
-            if up_row is not None:
+            if up_row is not None and up_row.get("enabled", True):
                 await self.upstream_manager.hot_register_from_row(up_row, connect=False)
                 if wait_ready:
                     await self._connect_with_retry(clean_slug)

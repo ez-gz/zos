@@ -245,8 +245,15 @@ class ApprovalManager:
                         break
                     if status == "denied":
                         return False, f"Call to '{tool}' was denied by the owner."
-                    if status in ("expired", "consumed") or row_exp <= datetime.now(UTC):
-                        break
+                    if status == "expired" or row_exp <= datetime.now(UTC):
+                        await self.sweep_expired()
+                        return (
+                            False,
+                            f"Approval request for '{tool}' expired before it was approved. "
+                            f"Retry the '{tool}' call to create a new approval request.",
+                        )
+                    if status == "consumed":
+                        return False, f"Approval request for '{tool}' was already consumed."
         finally:
             self._waiters.pop(approval_id, None)
 

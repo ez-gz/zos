@@ -1136,7 +1136,7 @@ class UpstreamManager:
             try:
                 await asyncio.wait_for(flow.task, timeout=CONNECT_CALLBACK_TIMEOUT_S)
             except Exception as exc:
-                self._pending_flows.pop(slug, None)
+                await self._cancel_pending_flow(slug)
                 return HTMLResponse(
                     render_upstream_connect_page(
                         slug=slug,
