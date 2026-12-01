@@ -1,24 +1,37 @@
-"""Unit and relay tests for the generic zos-device stdio-to-WebSocket bridge."""
+"""Unit, robustness, and relay tests for the generic zos-device stdio-to-WebSocket bridge."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
 import sys
+import time
+from http import HTTPStatus
 from pathlib import Path
 
 import pytest
 import websockets
 
-from zos_device.main import DeviceConfig, parse_args, run_once
+from zos_device.main import (
+    BACKOFF_CAP_SECONDS,
+    EXIT_CODE_AUTH_FAILURE,
+    DeviceConfig,
+    FatalAuthError,
+    compute_backoff_delay,
+    parse_args,
+    run_forever,
+    run_once,
+)
 
 
 def test_config_resolution_cli_toml_and_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # 1. Pure CLI with -- command
     cfg = parse_args(
-        ["--url", "wss://zos.exe.xyz/actuator", "--token", "zos_a_123", "--", "echo", "hi"]
+        ["--url", "wss://my-zos.exe.xyz/actuator", "--token", "zos_a_123", "--", "echo", "hi"]
     )
-    assert cfg.url == "wss://zos.exe.xyz/actuator"
+    assert cfg.url == "wss://my-zos.exe.xyz/actuator"
     assert cfg.token == "zos_a_123"
     assert cfg.command == ("echo", "hi")
 
@@ -60,6 +73,25 @@ def test_config_resolution_cli_toml_and_env(tmp_path: Path, monkeypatch: pytest.
         DeviceConfig.resolve(config_path=legacy_toml)
 
 
+def test_backoff_exponential_jitter_and_cap() -> None:
+    """Backoff grows exponentially, applies [0.75, 1.25] jitter, and caps at BACKOFF_CAP_SECONDS."""
+    midpoint = lambda lo, hi: (lo + hi) / 2.0  # noqa: E731
+    assert compute_backoff_delay(1, uniform=midpoint) == pytest.approx(1.0)
+    assert compute_backoff_delay(2, uniform=midpoint) == pytest.approx(2.0)
+    assert compute_backoff_delay(3, uniform=midpoint) == pytest.approx(4.0)
+    assert compute_backoff_delay(4, uniform=midpoint) == pytest.approx(8.0)
+    assert compute_backoff_delay(5, uniform=midpoint) == pytest.approx(16.0)
+    assert compute_backoff_delay(6, uniform=midpoint) == pytest.approx(BACKOFF_CAP_SECONDS)
+    assert compute_backoff_delay(10, uniform=midpoint) == pytest.approx(BACKOFF_CAP_SECONDS)
+
+    for attempt in range(1, 10):
+        lo_val = compute_backoff_delay(attempt, uniform=lambda lo, _hi: lo)
+        hi_val = compute_backoff_delay(attempt, uniform=lambda _lo, hi: hi)
+        base = min(BACKOFF_CAP_SECONDS, float(2 ** max(0, attempt - 1)))
+        assert lo_val == pytest.approx(base * 0.75)
+        assert hi_val == pytest.approx(base * 1.25)
+
+
 async def test_run_once_relays_jsonrpc_between_ws_and_stdio(tmp_path: Path) -> None:
     """Bridge relays newline-delimited JSON-RPC between a WebSocket server and a child stdio process."""
     echo_script = tmp_path / "echo_stdio.py"
@@ -96,3 +128,184 @@ async def test_run_once_relays_jsonrpc_between_ws_and_stdio(tmp_path: Path) -> N
 
     assert seen_auth == ["Bearer zos_a_testtok"]
     assert received == [{"jsonrpc": "2.0", "id": 1, "result": {"echo": "tools/list"}}]
+
+
+@pytest.mark.parametrize("status", [HTTPStatus.FORBIDDEN, HTTPStatus.UNAUTHORIZED])
+async def test_fatal_http_auth_rejection_stops_reconnect_and_exits_nonzero(
+    status: HTTPStatus, tmp_path: Path
+) -> None:
+    """HTTP 403/401 handshake rejection (revoked/unknown/disabled token) exits non-zero without retrying."""
+    attempts = 0
+
+    async def reject_handshake(connection, request):  # type: ignore[no-untyped-def]
+        nonlocal attempts
+        attempts += 1
+        return connection.respond(status, "Invalid or revoked actuator token\n")
+
+    async def unused_handler(websocket: websockets.ServerConnection) -> None:
+        await websocket.close()
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    secret_token = "zos_a_revoked_secret_999"
+    async with websockets.serve(
+        unused_handler, "127.0.0.1", 0, process_request=reject_handshake
+    ) as server:
+        port = server.sockets[0].getsockname()[1]
+        cfg = DeviceConfig(
+            url=f"ws://127.0.0.1:{port}/actuator",
+            token=secret_token,
+            command=(sys.executable, "-c", "pass"),
+        )
+        with pytest.raises(FatalAuthError) as exc_info:
+            await run_forever(cfg, sleep=fake_sleep)
+        assert exc_info.value.status_code == int(status)
+        assert attempts == 1
+        assert sleeps == []
+
+        # Also verify the real CLI exits with EXIT_CODE_AUTH_FAILURE and never prints the token.
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "zos_device",
+            "--url",
+            cfg.url,
+            "--token",
+            secret_token,
+            "--",
+            sys.executable,
+            "-c",
+            "pass",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        assert proc.returncode == EXIT_CODE_AUTH_FAILURE
+        combined = stdout.decode() + stderr.decode()
+        assert secret_token not in combined
+        assert "Fatal auth error" in combined
+
+
+@pytest.mark.parametrize("close_code", [4001, 4401])
+async def test_fatal_ws_close_code_exits_without_retry(close_code: int) -> None:
+    """Server close codes 4001 (disabled/rotated/removed) and 4401 (invalid token) abort reconnect loop."""
+    attempts = 0
+    sleeps: list[float] = []
+
+    async def closing_handler(websocket: websockets.ServerConnection) -> None:
+        nonlocal attempts
+        attempts += 1
+        await websocket.close(code=close_code, reason="Device disabled or token revoked")
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    async with websockets.serve(closing_handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        cfg = DeviceConfig(
+            url=f"ws://127.0.0.1:{port}/actuator",
+            token="zos_a_live_then_disabled",
+            command=(sys.executable, "-c", "import time; time.sleep(30)"),
+        )
+        with pytest.raises(FatalAuthError) as exc_info:
+            await run_forever(cfg, sleep=fake_sleep)
+        assert exc_info.value.close_code == close_code
+        assert attempts == 1
+        assert sleeps == []
+
+
+async def test_transient_failures_use_capped_exponential_backoff() -> None:
+    """Transient connection errors retry with exponential backoff capped at BACKOFF_CAP_SECONDS."""
+    calls = 0
+    sleeps: list[float] = []
+
+    async def flaky_session(url: str, token: str, command: tuple[str, ...]) -> None:
+        nonlocal calls
+        calls += 1
+        if calls <= 7:
+            raise OSError("network unreachable")
+        raise asyncio.CancelledError
+
+    async def record_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    cfg = DeviceConfig(url="ws://127.0.0.1:9/actuator", token="zos_a_ok", command=("true",))
+    with pytest.raises(asyncio.CancelledError):
+        await run_forever(
+            cfg,
+            run_session=flaky_session,
+            sleep=record_sleep,
+            uniform=lambda lo, hi: (lo + hi) / 2.0,
+        )
+
+    assert sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+
+
+async def test_sigterm_tears_down_child_process_cleanly(tmp_path: Path) -> None:
+    """Sending SIGTERM to zos-device terminates its stdio child process cleanly (no orphans)."""
+    pid_file = tmp_path / "child.pid"
+    child_script = tmp_path / "sleep_child.py"
+    child_script.write_text(
+        f"import os, pathlib, sys, time\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+        f"while True:\n"
+        f"    time.sleep(0.2)\n",
+        encoding="utf-8",
+    )
+
+    connected = asyncio.Event()
+
+    async def hold_ws(websocket: websockets.ServerConnection) -> None:
+        connected.set()
+        try:
+            async for _ in websocket:
+                pass
+        except websockets.ConnectionClosed:
+            pass
+
+    async with websockets.serve(hold_ws, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "zos_device",
+            "--url",
+            f"ws://127.0.0.1:{port}/actuator",
+            "--token",
+            "zos_a_sigterm",
+            "--",
+            sys.executable,
+            str(child_script),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            await asyncio.wait_for(connected.wait(), timeout=5.0)
+            deadline = time.monotonic() + 5.0
+            while not pid_file.exists() and time.monotonic() < deadline:
+                await asyncio.sleep(0.05)
+            assert pid_file.exists(), "Child stdio server did not start"
+            child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+
+            # Send SIGTERM to zos-device and verify both parent and child exit cleanly.
+            proc.send_signal(signal.SIGTERM)
+            rc = await asyncio.wait_for(proc.wait(), timeout=5.0)
+            assert rc == 0
+
+            # Give OS a brief moment to reap the child, then assert PID is gone.
+            gone = False
+            for _ in range(30):
+                try:
+                    os.kill(child_pid, 0)
+                    await asyncio.sleep(0.05)
+                except ProcessLookupError:
+                    gone = True
+                    break
+            assert gone, f"Child process {child_pid} survived SIGTERM of zos-device"
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
