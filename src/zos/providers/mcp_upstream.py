@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import random
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any, cast
 from uuid import UUID
 
+import anyio
 import httpx2
 import mcp_types as types
 from mcp.client.session import ClientRequestContext, ClientSession, IncomingMessage
@@ -39,6 +41,39 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CONNECT_TIMEOUT_S = 15.0
 DEFAULT_HTTP_READ_TIMEOUT_S = 120.0
+UPSTREAM_PING_INTERVAL_SECONDS = 20.0
+UPSTREAM_PING_TIMEOUT_SECONDS = 10.0
+UPSTREAM_RECONNECT_BASE_SECONDS = 1.0
+UPSTREAM_RECONNECT_MAX_SECONDS = 30.0
+
+
+def _is_pre_send_error(exc: BaseException) -> bool:
+    """Return True only when `exc` clearly occurred before the HTTP request was sent upstream."""
+    stack: list[BaseException] = [exc]
+    seen: set[int] = set()
+    while stack:
+        cur = stack.pop()
+        if id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        if isinstance(
+            cur,
+            (
+                httpx2.ConnectError,
+                httpx2.ConnectTimeout,
+                ConnectionRefusedError,
+                anyio.ClosedResourceError,
+                anyio.BrokenResourceError,
+            ),
+        ):
+            return True
+        if isinstance(cur, BaseExceptionGroup):
+            stack.extend(cur.exceptions)
+        if cur.__cause__ is not None:
+            stack.append(cur.__cause__)
+        if cur.__context__ is not None:
+            stack.append(cur.__context__)
+    return False
 
 ElicitationAuditFn = Callable[
     [CallContext, UUID | None, str, str, str, dict[str, Any]],
@@ -161,6 +196,10 @@ class McpUpstreamProvider:
         on_auth_failed: Callable[[str], Awaitable[None]] | None = None,
         on_tools_updated: Callable[[list[ProviderTool]], Awaitable[None]] | None = None,
         caller_secret_getter: Callable[[], Awaitable[str | None]] | None = None,
+        ping_interval_s: float = UPSTREAM_PING_INTERVAL_SECONDS,
+        ping_timeout_s: float = UPSTREAM_PING_TIMEOUT_SECONDS,
+        reconnect_base_s: float = UPSTREAM_RECONNECT_BASE_SECONDS,
+        reconnect_max_s: float = UPSTREAM_RECONNECT_MAX_SECONDS,
     ) -> None:
         self._namespace = namespace
         self.url = url
@@ -176,6 +215,10 @@ class McpUpstreamProvider:
         self._on_auth_failed = on_auth_failed
         self._on_tools_updated = on_tools_updated
         self._caller_secret_getter = caller_secret_getter
+        self._ping_interval_s = max(0.01, float(ping_interval_s))
+        self._ping_timeout_s = max(0.01, float(ping_timeout_s))
+        self._reconnect_base_s = max(0.01, float(reconnect_base_s))
+        self._reconnect_max_s = max(self._reconnect_base_s, float(reconnect_max_s))
 
         self._session: ClientSession | None = None
         self._auth: _UpstreamBearerAuth | None = None
@@ -184,8 +227,10 @@ class McpUpstreamProvider:
         self._last_connect_ok = False
         self._last_error: str | None = None
         self._needs_reconnect = False
+        self._closed = False
 
         self._session_task: asyncio.Task[None] | None = None
+        self._reconnect_task: asyncio.Task[None] | None = None
         self._stop_event: asyncio.Event | None = None
         self._ready_event: asyncio.Event | None = None
         self._connect_lock = asyncio.Lock()
@@ -301,8 +346,15 @@ class McpUpstreamProvider:
                 await self.sessions.broadcast_tools_changed()
             return now_online
 
-    async def disconnect(self, *, broadcast_on_change: bool = True) -> None:
+    async def disconnect(
+        self,
+        *,
+        broadcast_on_change: bool = True,
+        schedule_reconnect: bool = False,
+    ) -> None:
         """Tear down any live upstream session and mark offline."""
+        if not schedule_reconnect:
+            await self._cancel_background_reconnect()
         async with self._connect_lock:
             was_online = self._last_connect_ok
             await self._teardown_session_locked()
@@ -311,13 +363,61 @@ class McpUpstreamProvider:
             self._last_connect_ok = False
         if broadcast_on_change and was_online:
             await self.sessions.broadcast_tools_changed()
+        if schedule_reconnect:
+            self._schedule_background_reconnect()
 
     async def aclose(self) -> None:
         """Clean shutdown hook called from ASGI lifespan exit."""
+        self._closed = True
+        await self._cancel_background_reconnect()
         for t in list(self._refresh_tasks):
             t.cancel()
         self._refresh_tasks.clear()
         await self.disconnect(broadcast_on_change=False)
+
+    def _schedule_background_reconnect(self) -> None:
+        if self._closed or self.needs_reconnect or not self._has_auth_ready():
+            return
+        if self._reconnect_task is not None and not self._reconnect_task.done():
+            return
+        self._reconnect_task = asyncio.create_task(
+            self._run_reconnect_loop(),
+            name=f"zos-mcp-upstream-reconnect-{self._namespace}",
+        )
+
+    async def _cancel_background_reconnect(self) -> None:
+        task = self._reconnect_task
+        self._reconnect_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(task, timeout=2.0)
+
+    async def _run_reconnect_loop(self) -> None:
+        backoff = self._reconnect_base_s
+        try:
+            while not self._closed and not self.needs_reconnect and self._has_auth_ready():
+                jitter = random.uniform(0.0, backoff * 0.25)
+                await asyncio.sleep(backoff + jitter)
+                if self._closed or self.needs_reconnect or not self._has_auth_ready() or self.is_online():
+                    return
+                try:
+                    ok = await self.ensure_connected(broadcast_on_change=True)
+                    if ok:
+                        logger.info("Upstream MCP '%s' reconnected in background", self._namespace)
+                        return
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning(
+                        "Background reconnect for upstream MCP '%s' failed: %s",
+                        self._namespace,
+                        exc,
+                    )
+                backoff = min(self._reconnect_max_s, backoff * 2.0)
+        finally:
+            if self._reconnect_task is asyncio.current_task():
+                self._reconnect_task = None
 
     async def _teardown_session_locked(self) -> None:
         stop_ev = self._stop_event
@@ -378,11 +478,23 @@ class McpUpstreamProvider:
                     len(self._tools),
                 )
                 ready_event.set()
-                await stop_event.wait()
+                while not stop_event.is_set():
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(stop_event.wait(), timeout=self._ping_interval_s)
+                    if stop_event.is_set():
+                        break
+                    await asyncio.wait_for(session.send_ping(), timeout=self._ping_timeout_s)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            err_msg = (auth.auth_failed_error if auth is not None else None) or str(exc)
+            err_msg = (
+                (auth.auth_failed_error if auth is not None else None)
+                or (
+                    f"Keepalive ping timed out for upstream '{self._namespace}'"
+                    if isinstance(exc, TimeoutError)
+                    else str(exc)
+                )
+            )
             self._last_error = err_msg
             if (auth is not None and auth.auth_failed_error) or isinstance(
                 exc, (UpstreamAuthFailedError, CredentialRevokedError)
@@ -406,7 +518,8 @@ class McpUpstreamProvider:
             if not was_ready:
                 ready_event.set()
             elif was_online and not stop_event.is_set():
-                # Unexpected mid-session drop -> notify downstream clients
+                # Unexpected mid-session drop or keepalive failure -> mark offline, notify clients,
+                # and reconnect in the background.
                 try:
                     await self.sessions.broadcast_tools_changed()
                 except Exception as b_exc:
@@ -415,6 +528,7 @@ class McpUpstreamProvider:
                         self._namespace,
                         b_exc,
                     )
+                self._schedule_background_reconnect()
 
     async def _on_upstream_message(self, message: IncomingMessage) -> None:
         if isinstance(message, types.ToolListChangedNotification):
@@ -645,18 +759,43 @@ class McpUpstreamProvider:
                     attempt + 1,
                     exc,
                 )
-                # Tear down dead session; if first attempt, try to reconnect once
-                await self.disconnect(broadcast_on_change=(attempt == 1))
-                if attempt == 1:
+                is_read_tier = (
+                    self._current_downstream is not None
+                    and self._current_downstream.tier == "read"
+                )
+                pre_send = _is_pre_send_error(exc)
+                can_retry = attempt == 0 and (is_read_tier or pre_send)
+
+                if can_retry:
+                    # Safe to retry once: either tool is read-only or failure occurred before send.
+                    await self.disconnect(broadcast_on_change=False, schedule_reconnect=False)
+                    continue
+
+                # Tear down dead session, broadcast offline status, and reconnect in background.
+                await self.disconnect(broadcast_on_change=True, schedule_reconnect=True)
+                if not is_read_tier and not pre_send:
                     return types.CallToolResult(
                         content=[
                             types.TextContent(
                                 type="text",
-                                text=f"UPSTREAM_OFFLINE: upstream '{self._namespace}' call failed ({exc}).",
+                                text=(
+                                    f"UPSTREAM_DISCONNECTED_MID_CALL: upstream '{self._namespace}' "
+                                    f"disconnected mid-call while executing '{name}'; "
+                                    f"outcome unknown, check before retrying ({exc})."
+                                ),
                             )
                         ],
                         is_error=True,
                     )
+                return types.CallToolResult(
+                    content=[
+                        types.TextContent(
+                            type="text",
+                            text=f"UPSTREAM_OFFLINE: upstream '{self._namespace}' call failed ({exc}).",
+                        )
+                    ],
+                    is_error=True,
+                )
 
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=f"UPSTREAM_OFFLINE: '{self._namespace}' unavailable.")],

@@ -591,6 +591,7 @@ class ToolRouter:
                 request_id=request_id,
                 call_ctx=ctx,
                 exposed_tool=exposed_name,
+                tier=vis_eval.tier,
             )
         )
         try:

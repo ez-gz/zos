@@ -23,6 +23,7 @@ class DownstreamMCPContext:
     request_id: Any
     call_ctx: CallContext
     exposed_tool: str
+    tier: str | None = None
 
 
 current_downstream_mcp: ContextVar[DownstreamMCPContext | None] = ContextVar(
