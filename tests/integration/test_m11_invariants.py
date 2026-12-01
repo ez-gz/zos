@@ -12,7 +12,7 @@ from tests.conftest import get_test_database_url
 from tests.e2e.helpers import free_port
 from zos.app import create_app
 from zos.config import Settings
-from zos.db import SingleInstanceError
+from zos.db import ZOS_INSTANCE_LOCK_KEY, SingleInstanceError
 from zos.db.queries import init_principal_and_space
 from zos.vault import generate_secret_key
 
@@ -20,7 +20,9 @@ from zos.vault import generate_secret_key
 async def test_single_instance_advisory_lock_blocks_second_process(db_pool: Any) -> None:
     """Startup fails loudly if a second ZOS process tries to run against the same database."""
     db_url = get_test_database_url()
+    assert ZOS_INSTANCE_LOCK_KEY == 0x5A4F535F494E5354
     cfg = Settings(database_url=db_url, zos_secret_key=generate_secret_key())
+    assert cfg.instance_lock_key is None
     app1 = create_app(cfg)
     app2 = create_app(cfg)
 

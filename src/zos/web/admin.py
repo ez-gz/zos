@@ -19,6 +19,7 @@ from zos.auth.oauth import verify_owner_passphrase
 from zos.auth.rate_limit import GlobalPassphraseRateLimiter, record_auth_failure
 from zos.catalog import load_catalog, load_module_catalog
 from zos.config import Settings
+from zos.db.queries import get_provider_kinds
 from zos.modules import ModuleManager
 from zos.policy import ApprovalError, ApprovalManager
 from zos.providers.actuator import ActuatorManager
@@ -413,12 +414,7 @@ def create_admin_routes(
         matrix = await service.get_policy_matrix(registry)
         kinds = {p.namespace: p.kind for p in registry.all_providers()}
         # Modules register as upstreams. Persisted provider metadata also covers offline devices.
-        async with pool.connection() as conn:
-            cur = await conn.execute("""
-                SELECT slug, CASE WHEN config->>'is_module' = 'true' THEN 'module' ELSE kind END AS kind
-                FROM providers WHERE principal_id = (SELECT id FROM principals ORDER BY created_at LIMIT 1)
-            """)
-            kinds.update({row["slug"]: row["kind"] for row in await cur.fetchall()})
+        kinds.update(await get_provider_kinds(pool))
         labels = {"actuator": "device", "upstream": "connector", "hosted": "built-in"}
         provider_kinds = {slug: labels.get(kind, kind) for slug, kind in kinds.items()}
         provider_kinds["zos"] = "built-in"

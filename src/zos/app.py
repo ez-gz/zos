@@ -32,7 +32,7 @@ from zos.auth import BearerAuthASGIMiddleware, CallContext, current_call_context
 from zos.auth.oauth import create_oauth_routes
 from zos.auth.rate_limit import GlobalPassphraseRateLimiter, GlobalSlidingWindowLimiter
 from zos.config import Settings
-from zos.db import InstanceAdvisoryLock, create_pool, run_migrations
+from zos.db import ZOS_INSTANCE_LOCK_KEY, InstanceAdvisoryLock, create_pool, run_migrations
 from zos.db.queries import get_owner_display_name, seed_allowed_redirect_hosts
 from zos.instructions import load_mcp_instructions
 from zos.modules import ModuleHost, ModuleManager
@@ -269,7 +269,12 @@ def create_app(
     async def lifespan(starlette_app: Starlette) -> AsyncIterator[None]:
         instance_lock: InstanceAdvisoryLock | None = None
         if enforce_single_instance:
-            instance_lock = InstanceAdvisoryLock(cfg.database_url)
+            lock_key = (
+                cfg.instance_lock_key
+                if cfg.instance_lock_key is not None
+                else ZOS_INSTANCE_LOCK_KEY
+            )
+            instance_lock = InstanceAdvisoryLock(cfg.database_url, lock_key=lock_key)
             await instance_lock.acquire()
         await pool.open()
         extra_closables: list[McpUpstreamProvider] = []

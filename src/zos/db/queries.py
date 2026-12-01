@@ -1163,3 +1163,31 @@ async def delete_dcr_rejected_attempt(
         )
         row = await cur.fetchone()
     return dict(row) if row is not None else None
+
+
+async def get_provider_kinds(
+    pool: AsyncConnectionPool[AsyncConnection[DictRow]],
+    *,
+    principal_id: UUID | None = None,
+) -> dict[str, str]:
+    """Return `{slug: kind}` for all persisted providers, distinguishing modules from generic upstreams."""
+    async with pool.connection() as conn:
+        if principal_id is not None:
+            cur = await conn.execute(
+                """
+                SELECT slug, CASE WHEN config->>'is_module' = 'true' THEN 'module' ELSE kind END AS kind
+                FROM providers
+                WHERE principal_id = %s
+                """,
+                (principal_id,),
+            )
+        else:
+            cur = await conn.execute(
+                """
+                SELECT slug, CASE WHEN config->>'is_module' = 'true' THEN 'module' ELSE kind END AS kind
+                FROM providers
+                WHERE principal_id = (SELECT id FROM principals ORDER BY created_at LIMIT 1)
+                """
+            )
+        rows = await cur.fetchall()
+    return {str(row["slug"]): str(row["kind"]) for row in rows}

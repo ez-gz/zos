@@ -105,6 +105,8 @@ class Settings:
     module_network_egress: str = "zos_modules_egress"
     module_container_prefix: str = "zos-mod"
     instructions_file: str = ""
+    # Test-only override for Postgres single-instance advisory lock key (None -> ZOS_INSTANCE_LOCK_KEY).
+    instance_lock_key: int | None = None
     migrations_dir: Path = field(default_factory=_default_migrations_dir)
     catalog_dir: Path = field(default_factory=_default_catalog_dir)
     modules_catalog_dir: Path = field(default_factory=_default_modules_catalog_dir)
