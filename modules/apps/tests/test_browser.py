@@ -1,14 +1,18 @@
 import asyncio
+import json
 import os
 import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 import uvicorn
 from playwright.async_api import Error, async_playwright, expect
 
+from zos_apps.caller import sign_mcp_caller
+from zos_apps.mcp_server import dispatch
 from zos_apps.ui import create_ui_app
 
 
@@ -133,5 +137,88 @@ async def test_sandbox_sdk_through_owner_proxy(store):
                 assert await page.evaluate("self.origin") == "null"
                 assert await page.evaluate("""async () => {try {await zos.db.get('notes','one');return false}
                     catch (e) {return e.message.includes('host page')}}""")
+
+                # Shopping-list app with zos-app.json: SDK enforces schema and subscribe sees agent add_item
+                shop_manifest = {
+                    "collections": {
+                        "items": {
+                            "description": "Grocery items",
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {"type": "string", "minLength": 1},
+                                    "checked": {"type": "boolean"},
+                                },
+                                "required": ["name", "checked"],
+                                "additionalProperties": False,
+                            },
+                        }
+                    },
+                    "actions": [
+                        {
+                            "name": "add_item",
+                            "description": "Add a grocery item",
+                            "op": "put",
+                            "collection": "items",
+                            "id": "$uuid",
+                            "defaults": {"checked": False},
+                            "input_schema": {
+                                "type": "object",
+                                "properties": {"name": {"type": "string", "minLength": 1}},
+                                "required": ["name"],
+                                "additionalProperties": False,
+                            },
+                        }
+                    ],
+                }
+                await store.write(
+                    "shopping-list",
+                    [
+                        {
+                            "path": "index.html",
+                            "content": (
+                                '<ul id="list"></ul><script>'
+                                'zos.db.subscribe("items", page => {'
+                                'document.getElementById("list").textContent = '
+                                'page.documents.map(d => d.doc.name).join(",");'
+                                "});</script>"
+                            ),
+                        },
+                        {"path": "zos-app.json", "content": json.dumps(shop_manifest)},
+                    ],
+                    title="Shopping List",
+                )
+                await page.goto(base + "/admin/m/apps/shopping-list/")
+                shop_frame = page.frame_locator("#app-frame")
+                shop_child = await (await page.locator("#app-frame").element_handle()).content_frame()
+
+                # Browser SDK put violating schema is rejected
+                rejected = await shop_child.evaluate(
+                    """async () => {try {await zos.db.put('items', 'bad', {wrong: 1}); return false}
+                    catch (e) {return e.message.toLowerCase().includes('schema')}}"""
+                )
+                assert rejected is True
+
+                # Agent invokes declared action tool -> page subscribe sees the new item live!
+                action_args = {"name": "Sourdough"}
+                meta = sign_mcp_caller(
+                    "fixture",
+                    principal_id="p",
+                    client_id="c",
+                    client_name="agent",
+                    tool="shopping_list_add_item",
+                    args=action_args,
+                )
+                res = await dispatch(
+                    store,
+                    "fixture",
+                    SimpleNamespace(
+                        name="shopping_list_add_item",
+                        arguments=action_args,
+                        meta={"zos/caller": meta},
+                    ),
+                )
+                assert not res.is_error, res.content
+                await expect(shop_frame.locator("#list")).to_have_text("Sourdough", timeout=10000)
         finally:
             await browser.close()

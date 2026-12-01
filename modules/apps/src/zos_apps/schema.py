@@ -43,6 +43,7 @@ FILE = obj(
 SCHEMAS = {
     "list": obj({}),
     "get": obj({"name": NAME, "path": PATH}, "name"),
+    "describe": obj({"name": NAME}, "name"),
     "write": obj(
         {
             "name": NAME,

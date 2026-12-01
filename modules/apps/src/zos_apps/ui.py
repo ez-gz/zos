@@ -273,8 +273,55 @@ EXTRA_CSS = """
 .apps-host iframe {flex:1;width:100%;border:0;background:white}
 .appbar-in .data {margin-left:auto}
 .app-links {display:flex;gap:1rem;flex-wrap:wrap;margin:.5rem 0}
+.app-manifest {border-bottom:1px solid var(--border);background:var(--surface);padding:6px 16px;font-size:13px}
+.app-manifest summary {cursor:pointer;color:var(--muted);font-weight:500}
+.app-manifest-body {padding:10px 0 6px;max-height:42vh;overflow:auto}
+.app-manifest h2 {margin:10px 0 6px;font-size:13px}
+.app-manifest pre {margin:4px 0 10px;padding:8px;background:var(--sunken);border-radius:var(--r-sm);font-size:12px}
 pre {white-space:pre-wrap;overflow-wrap:anywhere}
 """
+
+
+def _render_manifest_panel(app_slug, parsed_manifest):
+    actions = parsed_manifest.get("actions", []) if parsed_manifest else []
+    collections = parsed_manifest.get("collections", {}) if parsed_manifest else []
+    if not actions and not collections:
+        return (
+            '<details class="app-manifest"><summary>Actions &amp; Schemas · No actions declared</summary>'
+            '<div class="app-manifest-body"><p class="muted">No actions declared.</p></div></details>'
+        )
+
+    parts = []
+    if actions:
+        parts.append("<h2>Declared Actions</h2><ul>")
+        for act in actions:
+            tool_name = f"apps_{act['local_name']}"
+            schema_json = json.dumps(act["input_schema"], ensure_ascii=False, indent=2)
+            parts.append(
+                f"<li><code>{escape(tool_name)}</code> "
+                f"<span class=\"muted\">({escape(act['op'])} · {escape(act['collection'])})</span> — "
+                f"{escape(act['description'])}"
+                f"<pre>{escape(schema_json)}</pre></li>"
+            )
+        parts.append("</ul>")
+    else:
+        parts.append('<p class="muted">No actions declared.</p>')
+
+    if collections:
+        parts.append("<h2>Collection Schemas</h2><ul>")
+        for col_name, col_def in sorted(collections.items()):
+            schema_json = json.dumps(col_def["schema"], ensure_ascii=False, indent=2)
+            desc = f" — {escape(col_def['description'])}" if col_def.get("description") else ""
+            parts.append(
+                f"<li><code>{escape(col_name)}</code>{desc}<pre>{escape(schema_json)}</pre></li>"
+            )
+        parts.append("</ul>")
+
+    summary = f"Actions &amp; Schemas ({len(actions)} action(s), {len(collections)} schema(s))"
+    return (
+        f'<details class="app-manifest"><summary>{summary}</summary>'
+        f'<div class="app-manifest-body">{"".join(parts)}</div></details>'
+    )
 
 
 def prefix(req):
@@ -366,13 +413,15 @@ def create_ui_app(store, *, module_secret):
     async def host(req):
         name = slug(req.path_params["name"])
         app = await store.get(name)
+        parsed_manifest = await store.get_manifest(name)
         base = f"{escape(prefix(req))}/{name}"
         pages = [f["path"] for f in app["files"] if f["mime"] == "text/html"]
         token = csrf_token(req)
+        manifest_html = _render_manifest_panel(name, parsed_manifest)
         return page(
             req,
             app["title"],
-            f"""<div id="app-host" data-raw="{base}/raw/"
+            f"""{manifest_html}<div id="app-host" data-raw="{base}/raw/"
  data-pages="{escape(json.dumps(pages))}" data-api="{base}/_db" data-csrf="{escape(token)}"></div>
 <iframe id="app-frame" title="{escape(app["title"])}" sandbox="{SANDBOX}" referrerpolicy="no-referrer"></iframe>""",
             app=name,
@@ -413,6 +462,7 @@ def create_ui_app(store, *, module_secret):
     async def data(req):
         name = slug(req.path_params["name"])
         app = await store.get(name)
+        parsed_manifest = await store.get_manifest(name)
         collection = req.query_params.get("collection")
         if collection is None:
             rows = await store.collections(name)
@@ -421,6 +471,14 @@ def create_ui_app(store, *, module_secret):
                 for r in rows
             )
             body = f"<h1>Collections</h1><ul>{items}</ul>"
+            if parsed_manifest and parsed_manifest.get("collections"):
+                schemas_html = "".join(
+                    f"<h2>{escape(col)}</h2>"
+                    + (f"<p>{escape(cdef['description'])}</p>" if cdef.get("description") else "")
+                    + f"<pre>{escape(json.dumps(cdef['schema'], ensure_ascii=False, indent=2))}</pre>"
+                    for col, cdef in sorted(parsed_manifest["collections"].items())
+                )
+                body += f"<section class=\"section\"><h1>Collection Schemas</h1>{schemas_html}</section>"
         else:
             result = await store.document(
                 name,

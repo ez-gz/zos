@@ -1,10 +1,14 @@
 import base64
+import logging
 
+import mcp_types as types
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from . import model
+from . import manifest, model
+
+logger = logging.getLogger(__name__)
 
 
 def create_pool(url):
@@ -27,9 +31,50 @@ async def app_row(conn, name, *, lock=False):
     return row
 
 
+async def _load_manifest_in_conn(conn, name):
+    row = await (
+        await conn.execute(
+            "SELECT content FROM files WHERE app=%s AND path=%s",
+            (name, manifest.MANIFEST_PATH),
+        )
+    ).fetchone()
+    if not row:
+        return None
+    return manifest.parse_manifest(bytes(row["content"]), app_slug=name)
+
+
+def _action_signature(title, parsed):
+    if not parsed:
+        return None
+    return (
+        title,
+        [
+            (
+                a["local_name"],
+                a["description"],
+                a["op"],
+                a["collection"],
+                a["input_schema"],
+            )
+            for a in parsed.get("actions", [])
+        ],
+    )
+
+
 class AppStore:
     def __init__(self, pool):
         self.pool = pool
+        self._tools_changed_listeners = []
+
+    def add_tools_changed_listener(self, callback):
+        self._tools_changed_listeners.append(callback)
+
+    async def _notify_tools_changed(self):
+        for cb in list(self._tools_changed_listeners):
+            try:
+                await cb()
+            except Exception as exc:
+                logger.warning("Apps tools_changed listener failed: %s", exc)
 
     async def init_schema(self):
         async with self.pool.connection() as conn:
@@ -89,6 +134,43 @@ class AppStore:
                 else f["content"].decode(),
             }
 
+    async def get_manifest(self, name):
+        clean = model.slug(name)
+        async with self.pool.connection() as conn:
+            await app_row(conn, clean)
+            return await _load_manifest_in_conn(conn, clean)
+
+    async def describe(self, name):
+        clean = model.slug(name)
+        async with self.pool.connection() as conn:
+            row = metadata(await app_row(conn, clean))
+            parsed = await _load_manifest_in_conn(conn, clean)
+            counts_rows = await (
+                await conn.execute(
+                    """SELECT collection,count(*) AS count FROM documents
+                    WHERE app=%s GROUP BY collection ORDER BY collection""",
+                    (clean,),
+                )
+            ).fetchall()
+
+        counts = {r["collection"]: int(r["count"]) for r in counts_rows}
+        declared_cols = parsed.get("collections", {}) if parsed else {}
+        all_col_names = sorted(set(counts) | set(declared_cols))
+        col_stats = [
+            {
+                "collection": col,
+                "count": counts.get(col, 0),
+                "description": declared_cols[col]["description"] if col in declared_cols else "",
+                "has_schema": col in declared_cols,
+            }
+            for col in all_col_names
+        ]
+        return {
+            **row,
+            "manifest": manifest.public_manifest_view(parsed) if parsed else None,
+            "collections": col_stats,
+        }
+
     async def assets(self, name):
         async with self.pool.connection() as conn:
             rows = await (
@@ -98,24 +180,139 @@ class AppStore:
             ).fetchall()
             return {r["path"]: r["content"] for r in rows}
 
+    async def list_action_tools(self):
+        """Return MCP `types.Tool` objects for every declared action across all hosted apps."""
+        async with self.pool.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    """SELECT a.name, a.title, f.content
+                    FROM apps a
+                    JOIN files f ON f.app = a.name AND f.path = %s
+                    ORDER BY a.name ASC""",
+                    (manifest.MANIFEST_PATH,),
+                )
+            ).fetchall()
+
+        tools = []
+        seen_local = set()
+        for row in rows:
+            app_slug = row["name"]
+            app_title = row["title"]
+            try:
+                parsed = manifest.parse_manifest(bytes(row["content"]), app_slug=app_slug)
+            except ValueError as exc:
+                logger.warning("Skipping invalid manifest for app '%s': %s", app_slug, exc)
+                continue
+            for act in parsed["actions"]:
+                local_name = act["local_name"]
+                if local_name in seen_local:
+                    logger.warning(
+                        "Skipping duplicate dynamic tool '%s' from app '%s'", local_name, app_slug
+                    )
+                    continue
+                seen_local.add(local_name)
+                op = act["op"]
+                tools.append(
+                    types.Tool(
+                        name=local_name,
+                        description=manifest.format_action_description(
+                            app_title, app_slug, act["description"]
+                        ),
+                        input_schema=act["input_schema"],
+                        annotations=types.ToolAnnotations(
+                            read_only_hint=op in manifest.READ_OPS,
+                            destructive_hint=op == "delete",
+                            open_world_hint=False,
+                        ),
+                    )
+                )
+        return tools
+
+    async def resolve_action(self, local_name):
+        """Find `(app_slug, action_dict)` for a module-local dynamic action tool name."""
+        async with self.pool.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    """SELECT a.name, f.content
+                    FROM apps a
+                    JOIN files f ON f.app = a.name AND f.path = %s
+                    ORDER BY a.name ASC""",
+                    (manifest.MANIFEST_PATH,),
+                )
+            ).fetchall()
+        for row in rows:
+            app_slug = row["name"]
+            try:
+                parsed = manifest.parse_manifest(bytes(row["content"]), app_slug=app_slug)
+            except ValueError:
+                continue
+            for act in parsed["actions"]:
+                if act["local_name"] == local_name:
+                    return app_slug, act
+        return None
+
     async def write(self, name, files=(), delete_paths=(), title=None, description=None):
         model.slug(name)
         if max(len(files), len(delete_paths)) > model.APP_FILES:
             raise ValueError("App limit is 200 files")
         edits = []
         total = 0
+        new_manifest_parsed = None
         for file in files:
             edit = model.decode_file(file)
             total += len(edit[2])
             if total > model.APP_BYTES:
                 raise ValueError("App exceeds 10 MiB")
+            if edit[0] == manifest.MANIFEST_PATH:
+                new_manifest_parsed = manifest.parse_manifest(edit[2], app_slug=name)
             edits.append(edit)
         paths = [f[0] for f in edits]
         for path in delete_paths:
             model.file_type(path)
         if len(set(paths)) != len(paths) or set(paths).intersection(delete_paths):
             raise ValueError("Ambiguous edits to the same path")
+
+        manifest_touched = (
+            new_manifest_parsed is not None
+            or manifest.MANIFEST_PATH in delete_paths
+            or title is not None
+        )
+        tools_changed = False
         async with self.pool.connection() as conn:
+            if manifest_touched:
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtext('mod_apps.manifests'))")
+
+            existing_app = await (
+                await conn.execute("SELECT title FROM apps WHERE name=%s", (name,))
+            ).fetchone()
+            prev_title = existing_app["title"] if existing_app else name
+            prev_manifest = await _load_manifest_in_conn(conn, name) if existing_app else None
+
+            if new_manifest_parsed is not None and new_manifest_parsed["actions"]:
+                # Reject cross-app tool name collisions (e.g. app 'a-b' action 'c' vs app 'a' action 'b_c').
+                other_rows = await (
+                    await conn.execute(
+                        "SELECT app, content FROM files WHERE path=%s AND app<>%s",
+                        (manifest.MANIFEST_PATH, name),
+                    )
+                ).fetchall()
+                existing_tool_owners = {}
+                for orow in other_rows:
+                    try:
+                        other_parsed = manifest.parse_manifest(
+                            bytes(orow["content"]), app_slug=orow["app"]
+                        )
+                    except ValueError:
+                        continue
+                    for oact in other_parsed["actions"]:
+                        existing_tool_owners[oact["local_name"]] = orow["app"]
+                for act in new_manifest_parsed["actions"]:
+                    owner = existing_tool_owners.get(act["local_name"])
+                    if owner is not None:
+                        raise ValueError(
+                            f"Tool name collision: 'apps_{act['local_name']}' is already declared by app '{owner}'"
+                        )
+
             await conn.execute(
                 "INSERT INTO apps(name,title) VALUES (%s,%s) ON CONFLICT DO NOTHING", (name, name)
             )
@@ -145,12 +342,35 @@ class AppStore:
                     (title, description, name),
                 )
             ).fetchone()
-            return {**metadata(row), "file_count": totals["n"]}
+
+            if manifest_touched:
+                final_manifest = (
+                    new_manifest_parsed
+                    if new_manifest_parsed is not None
+                    else (None if manifest.MANIFEST_PATH in delete_paths else prev_manifest)
+                )
+                tools_changed = _action_signature(prev_title, prev_manifest) != _action_signature(
+                    row["title"], final_manifest
+                )
+
+            result = {**metadata(row), "file_count": totals["n"]}
+
+        if tools_changed:
+            await self._notify_tools_changed()
+        return result
 
     async def delete(self, name):
+        clean = model.slug(name)
+        had_actions = False
         async with self.pool.connection() as conn:
-            cur = await conn.execute("DELETE FROM apps WHERE name=%s", (model.slug(name),))
-            return {"deleted": bool(cur.rowcount)}
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext('mod_apps.manifests'))")
+            prev_manifest = await _load_manifest_in_conn(conn, clean)
+            had_actions = bool(prev_manifest and prev_manifest.get("actions"))
+            cur = await conn.execute("DELETE FROM apps WHERE name=%s", (clean,))
+            deleted = bool(cur.rowcount)
+        if deleted and had_actions:
+            await self._notify_tools_changed()
+        return {"deleted": deleted}
 
     async def collections(self, name):
         async with self.pool.connection() as conn:
@@ -200,6 +420,8 @@ class AppStore:
                 doc = model.check_object(args["doc"])
                 if row and args.get("merge"):
                     doc = model.check_object({**row["doc"], **doc})
+                parsed_manifest = await _load_manifest_in_conn(conn, name)
+                manifest.validate_document(doc, collection, parsed_manifest)
                 if not row:
                     count = await (
                         await conn.execute(
