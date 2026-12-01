@@ -57,8 +57,39 @@ zos-device --config device.toml
 
 - Connects outbound to `/actuator` with `Authorization: Bearer <token>`.
 - Spawns your stdio MCP server as a child process and relays JSON-RPC frames bidirectionally (zero tool logic in the bridge).
-- Reconnects automatically with jittered exponential backoff if the network drops or ZOS restarts, spawning a fresh stdio session per connection so MCP `initialize` is always clean.
-- When `zos-device` stops, ZOS immediately removes the device's tools and notifies connected MCP clients (`notifications/tools/list_changed`).
+- Reconnects automatically with jittered exponential backoff (capped at 30s) on transient drops, spawning a fresh stdio session per connection so MCP `initialize` is always clean.
+- Exits non-zero (`3`) immediately on fatal auth rejection (HTTP `401`/`403` handshake rejection or WebSocket close `4001`/`4401` for unknown, revoked, or disabled tokens) so `launchd` does not hammer ZOS.
+- Tears down its child process cleanly on `SIGTERM` / `SIGINT`, and ZOS immediately removes the device's tools (`notifications/tools/list_changed`).
+
+### Run persistently on macOS (`zos-device install` / `list` / `uninstall`)
+
+`zos-device` owns persistent macOS LaunchAgent setup for any stdio MCP server:
+
+```bash
+# 2-minute example: expose `mcp-server-time` as slug `clock`
+zos-device install clock -- uvx mcp-server-time
+```
+
+- **What `install` writes:**
+  - LaunchAgent plist `~/Library/LaunchAgents/dev.lowercaselabs.zos-device.<slug>.plist` (`KeepAlive`, `RunAtLoad`, absolute executable paths only, logs in `~/Library/Logs/zos-device-<slug>.{out,err}.log`).
+  - If `--config` is missing, creates `~/.zos-device/<slug>.toml` (`chmod 600`) with a placeholder token (`REPLACE_WITH_ZOS_DEVICE_TOKEN`) — it never asks for or prints a token.
+  - Prints the exact `launchctl bootstrap` command and macOS TCC / Full Disk Access note (under `launchd`, TCC attaches to the LaunchAgent's executable and its children inherit it). Pass `--load` to bootstrap automatically (off by default).
+- **One connection per token:** If a LaunchAgent for `<slug>` is already loaded, `install` refuses with a non-zero exit unless you pass `--force` (or uninstall first).
+- **Options:** `--config PATH`, `--label LABEL`, `--working-dir DIR`, repeatable `--env KEY=VALUE`, `--load`, `--force`.
+  > **Security:** `--env` values are written into the **world-readable** LaunchAgent plist and must **never** carry secrets or tokens. Put device tokens only in the `0600` TOML config file.
+- **Inspect & remove:**
+  ```bash
+  zos-device list                    # labels, config paths, loaded/running state (never reads config contents)
+  zos-device uninstall clock         # boots out and removes plist; keeps ~/.zos-device/clock.toml
+  zos-device uninstall clock --purge # also deletes the config file
+  ```
+- **Optional — Daemons menu bar app:** To monitor and start/stop any `zos-device` LaunchAgent from [Daemons](../daemons/README.md) without modifying its plist, add `~/.daemons/<slug>.json`:
+  ```json
+  {
+    "name": "Clock Device",
+    "launchdLabel": "dev.lowercaselabs.zos-device.clock"
+  }
+  ```
 
 ---
 
@@ -101,6 +132,8 @@ claude mcp add mac -- ~/.mac-mcp/venv/bin/mac-mcp
 
 ## 5. Installing `mac-mcp` on Your Mac (Against a Hosted ZOS)
 
+> **Why `mac-mcp` uses its own installer (the one documented exception):** Unlike generic devices installed with `zos-device install`, `mac-mcp` reads `~/Library/Messages/chat.db` and AddressBook SQLite, which require macOS Full Disk Access. Its `install.sh --zos` provisions a dedicated CPython 3.12 copy at `~/.mac-mcp/python/bin/python3.12` and installs both `zos-device` and `mac-mcp` into one shared `~/.mac-mcp/venv`, so macOS TCC attributes Full Disk Access strictly to that single dedicated binary (not a shared `uv` Python) and preserves the grant across package upgrades.
+
 Anyone running their own hosted ZOS (for example `https://my-zos.exe.xyz` on exe.dev) can attach their Mac as device slug `mac` using `lowercaseLabs/mac-mcp`:
 
 1. **Prerequisites on the Mac:** `brew install uv tmux`.
@@ -139,25 +172,40 @@ Give your agents a real Chromium browser running on your Mac in a **dedicated, i
 ### Isolation guarantees
 
 - **Completely separate from personal browsers:** Runs Playwright's bundled Chromium (`--browser chromium`, Chrome for Testing) installed under `~/.zos-web/browsers` with a dedicated profile at `~/.zos-web/profile` (`chmod 700`). Never launches system Chrome, never uses `--extension`, and never attaches to your personal Chrome or Safari cookies/passwords.
-- **Separate device & LaunchAgent:** Registered as slug `web` (tools appear as `web_browser_*`) with its own `zos-device` venv, token, and `com.zos.web` LaunchAgent under `~/.zos-web/`. Never touches `~/.mac-mcp` or `dev.lowercaselabs.mac-mcp`.
+- **Separate device & LaunchAgent:** Registered as slug `web` (tools appear as `web_browser_*`) with its own config, token, and `dev.lowercaselabs.zos-device.web` LaunchAgent (installed via `zos-device install web`). Never touches `~/.mac-mcp` or `dev.lowercaselabs.mac-mcp`.
 - **Hardened flags:** Passes `--no-webmcp` (prevents untrusted websites from injecting WebMCP tools into ZOS) and runs with `"allowUnrestrictedFileAccess": false`, `--ignore-roots`, `--output-dir ~/.zos-web/output`, and `WorkingDirectory = ~/.zos-web/output` (blocks `file://` URLs and restricts file uploads/output strictly to `~/.zos-web/output`).
 
 ### Install & login flow
 
-1. **Prerequisites:** `uv` (`brew install uv`) and Node.js `>= 20` (Homebrew or `nvm` — the installer resolves and embeds an absolute `node` path so `launchd` works without `nvm` in `PATH`).
+1. **Prerequisites:** `uv` (`brew install uv`) and Node.js `>= 20` (Homebrew or `nvm`).
 2. **Register the `web` device on your ZOS host:** Open `https://my-zos.exe.xyz/admin/modules` → **Runs on your machine** → add slug **`web`** (or run `zos device add web` on the server) and copy the one-time token.
-3. **Install on your Mac:**
+3. **Install on your Mac** (thin wrapper around `zos-device install web` that also installs the pinned `@playwright/mcp@0.0.86` and Chromium under `~/.zos-web/`):
    ```bash
    git clone --depth 1 --branch zos-v3.3.0 https://github.com/zamborg/lowercaseLabs.git
    cd lowercaseLabs/zos
    ./deploy/launchd/install-web.sh
    ```
+   Or register directly with `zos-device install` once `~/.zos-web/playwright-mcp.json`, `~/.zos-web/profile` (`0700`), `~/.zos-web/output` (`0700`), and Playwright Chromium are in place:
+   ```bash
+   zos-device install web \
+     --config ~/.zos-web/config.toml \
+     --working-dir ~/.zos-web/output \
+     --env "PLAYWRIGHT_BROWSERS_PATH=$HOME/.zos-web/browsers" \
+     -- npx -y @playwright/mcp@0.0.86 \
+       --browser chromium \
+       --user-data-dir "$HOME/.zos-web/profile" \
+       --output-dir "$HOME/.zos-web/output" \
+       --no-webmcp --ignore-roots \
+       --config "$HOME/.zos-web/playwright-mcp.json"
+   ```
 4. **Configure `~/.zos-web/config.toml` (`chmod 600`):** Set `url = "wss://my-zos.exe.xyz/actuator"` and `token = "zos_a_..."`.
 5. **Start the LaunchAgent:**
    ```bash
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zos.web.plist || true
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.lowercaselabs.zos-device.web.plist || true
    ```
-6. **Manual logins & headless mode:** Headed by default (`"headless": false` in `~/.zos-web/playwright-mcp.json`), so the Chromium window appears on your logged-in desktop when an agent uses it. Log into whichever sites you choose inside that dedicated window — sessions persist in `~/.zos-web/profile`. To run headless, set `"headless": true` in `~/.zos-web/playwright-mcp.json` and run `launchctl kickstart -k gui/$(id -u)/com.zos.web`.
+6. **Manual logins & headless mode:** Headed by default (`"headless": false` in `~/.zos-web/playwright-mcp.json`), so the Chromium window appears on your logged-in desktop when an agent uses it. Log into whichever sites you choose inside that dedicated window — sessions persist in `~/.zos-web/profile`. To run headless, set `"headless": true` in `~/.zos-web/playwright-mcp.json` and run `launchctl kickstart -k gui/$(id -u)/dev.lowercaselabs.zos-device.web`.
+
+> **Existing `com.zos.web` installs:** `com.zos.web` continues working as-is and is never modified by `install-web.sh`. To migrate optionally to `dev.lowercaselabs.zos-device.web`, boot out `com.zos.web`, delete `~/Library/LaunchAgents/com.zos.web.plist`, and bootstrap `dev.lowercaselabs.zos-device.web.plist`.
 
 ### Tool tiers & prompt-injection note (`@playwright/mcp@0.0.86`)
 
@@ -173,9 +221,9 @@ ZOS applies its standard device defaults from upstream `readOnlyHint` (zero allo
 To clear all logins, cookies, and browser state:
 
 ```bash
-launchctl bootout gui/$(id -u)/com.zos.web || true
+launchctl bootout gui/$(id -u)/dev.lowercaselabs.zos-device.web || true
 rm -rf ~/.zos-web/profile && mkdir -m 700 ~/.zos-web/profile
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zos.web.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.lowercaselabs.zos-device.web.plist
 ```
 
 See [`devices/web/README.md`](devices/web/README.md) for the full reference.

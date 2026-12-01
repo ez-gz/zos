@@ -2,7 +2,7 @@
 
 **A personal, self-hosted context and MCP routing layer shared by every AI agent you use.**
 
-> **Status: V3** (`zos-v3.3.0`). One owner per deployment, self-hosted on any small Linux server ([HOSTING.md](HOSTING.md)). It's in daily personal use and is not a hosted product.
+> **Status: V3** (`zos-v3.3.0`). One owner per deployment, self-hosted on any small Linux server ([HOSTING.md](HOSTING.md)). See [ARCHITECTURE.md](ARCHITECTURE.md) for the one-page system map. It's in daily personal use and is not a hosted product.
 
 ## Why ZOS exists
 
@@ -144,6 +144,7 @@ A ZOS module is a standalone MCP server (in any language) with a manifest in `ca
 
 ## Further reading
 
+- [ARCHITECTURE.md](ARCHITECTURE.md): one-page map of core, connectors, modules, devices, skills, and satellite projects
 - [HOSTING.md](HOSTING.md): host your own ZOS (agent-executable)
 - [V2.md](V2.md): architecture direction and the V3 final shape (core, connectors, modules, devices)
 - [PLAN.md](PLAN.md): original V1 architecture and component design
