@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import logging
 import os
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import psycopg
@@ -17,11 +19,15 @@ from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
 from zos.db import open_pool, run_migrations
+from zos.modules.storage import ModuleStorageProvisioner, module_role_and_schema
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_TEST_DB_URL = "postgresql://zos:zos@127.0.0.1:55432/zos_test"
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
+# Distinct test-only advisory lock key serializing cluster-global `mod_<slug>` role DDL
+# across concurrent pytest processes sharing one Postgres server (never used in production).
+_TEST_MODULE_ROLE_LOCK_KEY = 0x5A4F535F54455354
 
 _ISOLATED_ADMIN_URL: str | None = None
 _ISOLATED_DB_NAME: str | None = None
@@ -122,6 +128,83 @@ def _ensure_isolated_test_database() -> str:
 
 def get_test_database_url() -> str:
     return _ensure_isolated_test_database()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_cluster_global_module_roles(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Serialize tests that create/drop cluster-global Postgres `mod_<slug>` roles across processes.
+
+    Each pytest session gets its own isolated Postgres database, but Postgres roles are
+    cluster-global. Without this guard, two concurrent pytest processes provisioning or
+    purging `mod_inbox` / `mod_echo` collide on `ALTER ROLE` passwords and `DROP ROLE`
+    (`DependentObjectsStillExist`). Acquiring a lightweight test-only advisory lock on the
+    admin DB only when a test actually invokes `ModuleStorageProvisioner` keeps all other
+    tests fully parallel while preventing role DDL races and cleaning up lingering schema
+    ownership in our isolated DB before releasing the lock.
+    """
+    lock_conn: psycopg.Connection[Any] | None = None
+    touched_roles: set[tuple[str, str]] = set()
+
+    orig_provision = ModuleStorageProvisioner.provision_postgres
+    orig_purge = ModuleStorageProvisioner.purge_storage
+
+    def _acquire_role_lock() -> None:
+        nonlocal lock_conn
+        if lock_conn is not None:
+            return
+        admin_url = _ISOLATED_ADMIN_URL or os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DB_URL)
+        try:
+            conn = psycopg.connect(admin_url, autocommit=True)
+            conn.execute("SELECT pg_advisory_lock(%s)", (_TEST_MODULE_ROLE_LOCK_KEY,))
+            lock_conn = conn
+        except Exception as exc:
+            logger.warning("Could not acquire test module-role advisory lock: %s", exc)
+
+    async def _wrapped_provision(self: ModuleStorageProvisioner, *args: Any, **kwargs: Any) -> str:
+        _acquire_role_lock()
+        slug = kwargs.get("slug") or (args[1] if len(args) > 1 else None)
+        base_url = kwargs.get("base_database_url") or (args[2] if len(args) > 2 else None)
+        if isinstance(slug, str) and isinstance(base_url, str):
+            touched_roles.add((base_url, slug))
+        return await orig_provision(self, *args, **kwargs)
+
+    async def _wrapped_purge(self: ModuleStorageProvisioner, *args: Any, **kwargs: Any) -> None:
+        _acquire_role_lock()
+        slug = kwargs.get("slug") or (args[1] if len(args) > 1 else None)
+        if isinstance(slug, str) and _ISOLATED_DB_URL:
+            touched_roles.add((_ISOLATED_DB_URL, slug))
+        await orig_purge(self, *args, **kwargs)
+
+    monkeypatch.setattr(ModuleStorageProvisioner, "provision_postgres", _wrapped_provision)
+    monkeypatch.setattr(ModuleStorageProvisioner, "purge_storage", _wrapped_purge)
+
+    try:
+        yield
+    finally:
+        if touched_roles:
+            for db_dsn, slug in touched_roles:
+                try:
+                    role_name, schema_name = module_role_and_schema(slug)
+                    with psycopg.connect(db_dsn, autocommit=True) as conn:
+                        conn.execute(
+                            sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema_name))
+                        )
+                        has_role = conn.execute(
+                            "SELECT 1 FROM pg_roles WHERE rolname = %s",
+                            (role_name,),
+                        ).fetchone()
+                        if has_role is not None:
+                            conn.execute(
+                                sql.SQL("DROP OWNED BY {} CASCADE").format(sql.Identifier(role_name))
+                            )
+                except Exception:
+                    # DB may have been a per-test disposable DB already dropped by the test itself.
+                    pass
+        if lock_conn is not None:
+            with contextlib.suppress(Exception):
+                lock_conn.execute("SELECT pg_advisory_unlock(%s)", (_TEST_MODULE_ROLE_LOCK_KEY,))
+            with contextlib.suppress(Exception):
+                lock_conn.close()
 
 
 @pytest.fixture
