@@ -124,14 +124,26 @@ def test_install_web_resolves_nvm_node_and_renders_isolated_artifacts(tmp_path: 
     launch_agents = fake_home / "Library" / "LaunchAgents"
     log_dir = fake_home / "Library" / "Logs"
 
+    # Seed a stub launchctl on PATH so tests never touch real macOS launchd,
+    # and seed a legacy com.zos.web.plist to verify it is preserved untouched.
+    stub_bin = tmp_path / "stub_bin"
+    stub_bin.mkdir()
+    stub_launchctl = stub_bin / "launchctl"
+    stub_launchctl.write_text("#!/bin/sh\necho 'PID\tStatus\tLabel'\nexit 0\n", encoding="utf-8")
+    stub_launchctl.chmod(0o755)
+    launch_agents.mkdir(parents=True)
+    legacy_web = launch_agents / "com.zos.web.plist"
+    legacy_web.write_text("<plist/>", encoding="utf-8")
+
     env = {
         "HOME": str(fake_home),
         "NVM_DIR": str(nvm_dir),
-        # Deliberately omit node from PATH so nvm resolution is exercised.
-        "PATH": _system_min_path(),
+        # Deliberately omit node from PATH so nvm resolution is exercised; prepend stub launchctl.
+        "PATH": f"{stub_bin}:{_system_min_path()}",
         "ZOS_WEB_INSTALL_DIR": str(install_dir),
         "ZOS_WEB_LAUNCH_AGENTS": str(launch_agents),
         "ZOS_WEB_LOG_DIR": str(log_dir),
+        "ZOS_WEB_PYTHON": sys.executable,
         "ZOS_WEB_SKIP_INSTALL": "1",
     }
     res = subprocess.run(
@@ -143,20 +155,23 @@ def test_install_web_resolves_nvm_node_and_renders_isolated_artifacts(tmp_path: 
     assert res.returncode == 0, res.stderr
     assert f"@playwright/mcp@{PINNED_VERSION}" in res.stdout
     assert "zos device add web" in res.stdout
+    assert "Optional migration note: existing com.zos.web" in res.stdout
+    # Existing com.zos.web.plist is preserved untouched
+    assert legacy_web.read_text(encoding="utf-8") == "<plist/>"
 
     # Never touches ~/.mac-mcp or dev.lowercaselabs.mac-mcp
     assert not (fake_home / ".mac-mcp").exists()
     assert not (launch_agents / "dev.lowercaselabs.mac-mcp.plist").exists()
 
-    # Validate rendered plist XML
-    plist_path = launch_agents / "com.zos.web.plist"
+    # Validate rendered plist XML produced via `zos-device install web`
+    plist_path = launch_agents / "dev.lowercaselabs.zos-device.web.plist"
     assert plist_path.is_file()
     plist = plistlib.loads(plist_path.read_bytes())
-    assert plist["Label"] == "com.zos.web"
-    assert plist["WorkingDirectory"] == str(install_dir / "output")
+    assert plist["Label"] == "dev.lowercaselabs.zos-device.web"
+    assert plist["WorkingDirectory"] == str(install_dir.resolve() / "output")
     argv = plist["ProgramArguments"]
     assert argv[0] == str(install_dir / "venv" / "bin" / "zos-device")
-    assert argv[1:4] == ["--config", str(install_dir / "config.toml"), "--"]
+    assert argv[1:4] == ["--config", str(install_dir.resolve() / "config.toml"), "--"]
     assert argv[4] == str(node_22.resolve())
     assert argv[5] == str(install_dir / "node_modules" / "@playwright" / "mcp" / "cli.js")
     assert "--browser" in argv and argv[argv.index("--browser") + 1] == "chromium"

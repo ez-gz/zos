@@ -15,6 +15,7 @@ import anyio
 import httpx2
 import mcp_types as types
 import pytest
+import websockets
 from argon2 import PasswordHasher
 from mcp.client.session import ClientSession, IncomingMessage
 from mcp.client.streamable_http import streamable_http_client
@@ -379,3 +380,120 @@ async def test_v32_admin_devices_ui_lifecycle_and_audit(db_pool) -> None:
         "device.enabled",
         "device.removed",
     ]
+
+
+async def test_v331_actuator_auth_rejection_codes_and_bridge_fatal_exit(db_pool, tmp_path: Path) -> None:
+    """Pin exact server /actuator auth-failure signals (HTTP 403 handshake; WS close 4001) and zos-device fatal exit."""
+    await init_principal_and_space(db_pool, principal_slug="owner")
+    svc = AdminService(db_pool)
+    dev = await svc.add_device(slug="probe")
+    tok1 = dev["token"]
+    pw = "test-owner-pass-v331"
+
+    port = free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    ws_url = f"ws://127.0.0.1:{port}/actuator"
+    cfg = Settings(
+        database_url=get_test_database_url(),
+        zos_base_url=base_url,
+        zos_secret_key=generate_secret_key(),
+        zos_owner_password_hash=PasswordHasher().hash(pw),
+    )
+    app = create_app(cfg, run_migrations_on_startup=False)
+
+    env = dict(os.environ)
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{DEVICE_SRC_DIR}{os.pathsep}{existing_pp}" if existing_pp else str(DEVICE_SRC_DIR)
+
+    async with run_asgi_server(app, port=port):
+        # 1. Unknown token -> HTTP 403 handshake rejection (Starlette closes with 4401 before accept)
+        with pytest.raises(websockets.exceptions.InvalidStatus) as bad_exc:
+            async with websockets.connect(
+                ws_url, additional_headers={"Authorization": "Bearer zos_a_unknown_token"}
+            ):
+                pass
+        assert bad_exc.value.response.status_code == 403
+
+        # 2. Live connection terminated via /admin/devices/disable -> WS close code 4001
+        async with (
+            httpx2.AsyncClient(base_url=base_url, follow_redirects=False) as admin_http,
+            websockets.connect(
+                ws_url, additional_headers={"Authorization": f"Bearer {tok1}"}
+            ) as ws,
+        ):
+            r_login = await admin_http.post("/admin/login", data={"passphrase": pw})
+            assert r_login.status_code == 303
+            csrf = _extract_csrf((await admin_http.get("/admin/modules")).text)
+
+            # Complete minimal MCP initialize + tools/list so provider attaches
+            init_req = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+            await ws.send(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": init_req["id"],
+                        "result": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "probe", "version": "0.1.0"},
+                        },
+                    }
+                )
+            )
+            # Drain initialized notification + tools/list request
+            for _ in range(4):
+                msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+                if msg.get("method") == "tools/list":
+                    await ws.send(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"tools": []}}))
+                    break
+
+            # Wait briefly for attach() to register the active socket, then disable via /admin
+            await asyncio.sleep(0.15)
+            r_dis = await admin_http.post(
+                "/admin/devices/disable", data={"csrf_token": csrf, "slug": "probe"}
+            )
+            assert r_dis.status_code == 200
+
+            with pytest.raises(websockets.exceptions.ConnectionClosed) as close_exc:
+                await asyncio.wait_for(ws.recv(), timeout=5.0)
+            assert close_exc.value.rcvd is not None
+            assert close_exc.value.rcvd.code == 4001
+
+        # 3. Disabled device token -> HTTP 403 handshake rejection
+        with pytest.raises(websockets.exceptions.InvalidStatus) as dis_exc:
+            async with websockets.connect(
+                ws_url, additional_headers={"Authorization": f"Bearer {tok1}"}
+            ):
+                pass
+        assert dis_exc.value.response.status_code == 403
+
+        # 4. Re-enable and rotate -> old token rejected with HTTP 403
+        await svc.enable_device(slug="probe")
+        await svc.rotate_device_token(slug="probe")
+        with pytest.raises(websockets.exceptions.InvalidStatus) as rot_exc:
+            async with websockets.connect(
+                ws_url, additional_headers={"Authorization": f"Bearer {tok1}"}
+            ):
+                pass
+        assert rot_exc.value.response.status_code == 403
+
+        # 5. Real zos-device bridge exits non-zero (3) immediately on revoked token without looping
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "zos_device",
+            "--url",
+            ws_url,
+            "--token",
+            tok1,
+            "--",
+            sys.executable,
+            "-c",
+            "pass",
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        assert proc.returncode == 3
+        assert tok1 not in (stdout.decode() + stderr.decode())

@@ -48,3 +48,11 @@ def test_modules_never_import_zos() -> None:
             continue
         for py_file in src_dir.rglob("*.py"):
             assert "zos" not in _imported_roots(py_file), f"Module file {py_file} imports zos"
+
+
+def test_device_bridge_and_core_stay_decoupled() -> None:
+    """`zos-device` (`device/src/`) never imports `zos`, and core never imports `zos_device`."""
+    for py_file in (ZOS_ROOT / "device" / "src").rglob("*.py"):
+        assert "zos" not in _imported_roots(py_file), f"Device bridge {py_file} imports zos"
+    for py_file in (ZOS_ROOT / "src" / "zos").rglob("*.py"):
+        assert "zos_device" not in _imported_roots(py_file), f"Core file {py_file} imports zos_device"
