@@ -267,7 +267,7 @@ def test_build_app_checklist_example_validates() -> None:
 
     if str(APPS_SRC) not in sys.path:
         sys.path.insert(0, str(APPS_SRC))
-    from zos_apps import model, schema
+    from zos_apps import manifest, model, schema
 
     # Validate apps_write payload against the apps module's JSON schema and model rules.
     schema.validate("write", payload)
@@ -283,9 +283,18 @@ def test_build_app_checklist_example_validates() -> None:
         total_bytes += len(raw)
 
     assert total_bytes <= model.APP_BYTES
+    assert "zos-app.json" in decoded_by_path
     assert "index.html" in decoded_by_path
     assert "styles.css" in decoded_by_path
     assert "main.js" in decoded_by_path
+
+    parsed = manifest.parse_manifest(decoded_by_path["zos-app.json"][1], app_slug=payload["name"])
+    assert {a["name"] for a in parsed["actions"]} == {
+        "add_item",
+        "list_items",
+        "toggle_item",
+        "remove_item",
+    }
 
     index_html = decoded_by_path["index.html"][1].decode("utf-8")
     main_js = decoded_by_path["main.js"][1].decode("utf-8")
@@ -321,3 +330,33 @@ def test_build_app_checklist_example_validates() -> None:
     # Confirm bad payloads are still rejected by the imported validator.
     with pytest.raises(ValueError):
         schema.validate("write", {"name": "BAD_SLUG", "files": []})
+
+
+def test_build_app_shopping_list_example_validates() -> None:
+    example_path = SKILLS_DIR / "zos-build-app" / "references" / "shopping-list-example.json"
+    assert example_path.is_file()
+    payload = json.loads(example_path.read_text(encoding="utf-8"))
+
+    if str(APPS_SRC) not in sys.path:
+        sys.path.insert(0, str(APPS_SRC))
+    from zos_apps import manifest, model, schema
+
+    schema.validate("write", payload)
+    assert model.slug(payload["name"]) == "shopping-list"
+
+    decoded: dict[str, tuple[str, bytes]] = {}
+    for f in payload["files"]:
+        path, mime, raw = model.decode_file(f)
+        decoded[path] = (mime, raw)
+
+    assert {"zos-app.json", "index.html", "styles.css", "main.js"} <= set(decoded)
+    parsed = manifest.parse_manifest(decoded["zos-app.json"][1], app_slug=payload["name"])
+    actions_by_name = {a["name"]: a for a in parsed["actions"]}
+    assert set(actions_by_name) == {"add_item", "list_items", "check_item", "remove_item"}
+
+    # Validate add_item action mapping produces a document passing the collection schema
+    method, store_args, doc_id = manifest.build_store_operation(
+        actions_by_name["add_item"], {"name": "Oat milk", "qty": "2"}
+    )
+    assert method == "put" and doc_id
+    manifest.validate_document(store_args["doc"], "items", parsed)
