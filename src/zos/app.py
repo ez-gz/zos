@@ -45,6 +45,7 @@ from zos.policy import (
     request_tool_confirmation,
     session_supports_elicitation,
 )
+from zos.policy.approvals import DEFAULT_SWEEP_INTERVAL_SECONDS
 from zos.providers.actuator import ActuatorManager
 from zos.providers.base import ToolProvider
 from zos.providers.mcp_upstream import HttpClientFactory, McpUpstreamProvider
@@ -142,6 +143,7 @@ def create_app(
     policy_engines: Sequence[PolicyEngine] | None = None,
     module_host: ModuleHost | None = None,
     enforce_single_instance: bool = True,
+    approval_sweep_interval_s: float = DEFAULT_SWEEP_INTERVAL_SECONDS,
 ) -> Starlette:
     """Create the ZOS Starlette ASGI application."""
     cfg = settings or Settings.from_env()
@@ -165,6 +167,7 @@ def create_app(
         base_url=cfg.zos_base_url,
         wait_seconds=cfg.approval_wait_seconds,
         ttl_seconds=cfg.approval_ttl_seconds,
+        sweep_interval_s=approval_sweep_interval_s,
     )
 
     async def confirm_tool_call(
@@ -319,9 +322,12 @@ def create_app(
                     extra_closables.append(provider)
 
             await sync_listener.start()
+            approval_manager.start_sweeper()
             async with session_manager.run():
                 yield
         finally:
+            with contextlib.suppress(Exception):
+                await approval_manager.stop_sweeper()
             with contextlib.suppress(Exception):
                 await sync_listener.stop()
             with contextlib.suppress(Exception):

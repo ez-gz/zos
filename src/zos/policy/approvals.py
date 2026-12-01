@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,9 +22,12 @@ from zos.audit import args_digest, record_event
 from zos.auth.context import CallContext
 from zos.vault import CredentialVault
 
+logger = logging.getLogger(__name__)
+
 ISSUER_PENDING_APPROVAL = "pending_approval"
 DEFAULT_WAIT_SECONDS = 45.0
 DEFAULT_TTL_SECONDS = 600
+DEFAULT_SWEEP_INTERVAL_SECONDS = 60.0
 
 
 class ApprovalError(Exception):
@@ -41,13 +45,52 @@ class ApprovalManager:
         base_url: str,
         wait_seconds: float = DEFAULT_WAIT_SECONDS,
         ttl_seconds: int = DEFAULT_TTL_SECONDS,
+        sweep_interval_s: float = DEFAULT_SWEEP_INTERVAL_SECONDS,
     ) -> None:
         self.pool = pool
         self.base_url = base_url.rstrip("/")
         self.wait_seconds = max(0.0, float(wait_seconds))
         self.ttl_seconds = max(1, int(ttl_seconds))
+        self.sweep_interval_s = max(0.01, float(sweep_interval_s))
         self._vault: CredentialVault | None = CredentialVault(secret_key) if secret_key.strip() else None
         self._waiters: dict[str, asyncio.Event] = {}
+        self._sweeper_task: asyncio.Task[None] | None = None
+        self._sweeper_stop: asyncio.Event | None = None
+
+    def start_sweeper(self) -> None:
+        """Start the periodic background expiry sweeper (idempotent)."""
+        if self._sweeper_task is not None and not self._sweeper_task.done():
+            return
+        stop_ev = asyncio.Event()
+        self._sweeper_stop = stop_ev
+        self._sweeper_task = asyncio.create_task(
+            self._run_sweeper_loop(stop_ev),
+            name="zos-approval-sweeper",
+        )
+
+    async def stop_sweeper(self) -> None:
+        """Stop the periodic background expiry sweeper cleanly."""
+        stop_ev = self._sweeper_stop
+        task = self._sweeper_task
+        self._sweeper_stop = None
+        self._sweeper_task = None
+        if stop_ev is not None:
+            stop_ev.set()
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(task, timeout=5.0)
+
+    async def _run_sweeper_loop(self, stop_ev: asyncio.Event) -> None:
+        while not stop_ev.is_set():
+            try:
+                await self.sweep_expired()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Periodic approval expiry sweep failed: %s", exc)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop_ev.wait(), timeout=self.sweep_interval_s)
 
     @property
     def is_enabled(self) -> bool:
