@@ -58,7 +58,7 @@ zos-device --config device.toml
 - Connects outbound to `/actuator` with `Authorization: Bearer <token>`.
 - Spawns your stdio MCP server as a child process and relays JSON-RPC frames bidirectionally (zero tool logic in the bridge).
 - Reconnects automatically with jittered exponential backoff (capped at 30s) on transient drops, spawning a fresh stdio session per connection so MCP `initialize` is always clean.
-- Exits non-zero (`3`) immediately on fatal auth rejection (HTTP `401`/`403` handshake rejection or WebSocket close `4001`/`4401` for unknown, revoked, or disabled tokens) so `launchd` does not hammer ZOS.
+- Stops cleanly on fatal auth rejection (HTTP `401`/`403` handshake rejection or WebSocket close `4001`/`4401` for unknown, revoked, or disabled tokens): logs one clear line pointing to the config file and `launchctl kickstart -k gui/<uid>/<label>`, and exits `0` under `launchd` (non-TTY) so `KeepAlive: {SuccessfulExit: false}` does **not** restart and hammer ZOS. In an interactive TTY or when `--exit-code-on-auth-failure` is passed, it exits `3` so foreground runs and scripts see a failure. Crashes and transient errors still exit non-zero and are restarted.
 - Tears down its child process cleanly on `SIGTERM` / `SIGINT`, and ZOS immediately removes the device's tools (`notifications/tools/list_changed`).
 
 ### Run persistently on macOS (`zos-device install` / `list` / `uninstall`)
@@ -71,9 +71,9 @@ zos-device install clock -- uvx mcp-server-time
 ```
 
 - **What `install` writes:**
-  - LaunchAgent plist `~/Library/LaunchAgents/dev.lowercaselabs.zos-device.<slug>.plist` (`KeepAlive`, `RunAtLoad`, absolute executable paths only, logs in `~/Library/Logs/zos-device-<slug>.{out,err}.log`).
+  - LaunchAgent plist `~/Library/LaunchAgents/dev.lowercaselabs.zos-device.<slug>.plist` (`KeepAlive = {SuccessfulExit: false}`, `RunAtLoad`, absolute executable paths only, logs in `~/Library/Logs/zos-device-<slug>.{out,err}.log`).
   - If `--config` is missing, creates `~/.zos-device/<slug>.toml` (`chmod 600`) with a placeholder token (`REPLACE_WITH_ZOS_DEVICE_TOKEN`) — it never asks for or prints a token.
-  - Prints the exact `launchctl bootstrap` command and macOS TCC / Full Disk Access note (under `launchd`, TCC attaches to the LaunchAgent's executable and its children inherit it). Pass `--load` to bootstrap automatically (off by default).
+  - Prints the exact `launchctl bootstrap` command and macOS TCC / Full Disk Access note (under `launchd`, TCC attaches to the LaunchAgent's executable and its children inherit it). Pass `--load` to bootstrap automatically (off by default). If `--load` runs before a real token is pasted, the bridge stops cleanly on the rejected placeholder token — paste your token into the config file, then run `launchctl kickstart -k gui/$(id -u)/dev.lowercaselabs.zos-device.<slug>`.
 - **One connection per token:** If a LaunchAgent for `<slug>` is already loaded, `install` refuses with a non-zero exit unless you pass `--force` (or uninstall first).
 - **Options:** `--config PATH`, `--label LABEL`, `--working-dir DIR`, repeatable `--env KEY=VALUE`, `--load`, `--force`.
   > **Security:** `--env` values are written into the **world-readable** LaunchAgent plist and must **never** carry secrets or tokens. Put device tokens only in the `0600` TOML config file.

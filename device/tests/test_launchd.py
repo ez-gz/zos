@@ -75,12 +75,12 @@ def test_install_defaults_plist_placeholder_config_and_cli_output(
     )
     out = capsys.readouterr().out
 
-    # Default LaunchAgent plist with absolute paths, KeepAlive, logs
+    # Default LaunchAgent plist with absolute paths, KeepAlive={SuccessfulExit: False}, logs
     plist_path = fake_home / "Library" / "LaunchAgents" / "dev.lowercaselabs.zos-device.clock.plist"
     assert plist_path.is_file()
     plist = plistlib.loads(plist_path.read_bytes())
     assert plist["Label"] == "dev.lowercaselabs.zos-device.clock"
-    assert plist["KeepAlive"] is True
+    assert plist["KeepAlive"] == {"SuccessfulExit": False}
     assert plist["RunAtLoad"] is True
 
     expected_cfg = (fake_home / ".zos-device" / "clock.toml").resolve()
@@ -89,11 +89,13 @@ def test_install_defaults_plist_placeholder_config_and_cli_output(
         str(stub_bridge.absolute()),
         "--config",
         str(expected_cfg),
+        "--label",
+        "dev.lowercaselabs.zos-device.clock",
         "--",
         str(stub_uvx.resolve()),
         "mcp-server-time",
     ]
-    assert all(os.path.isabs(p) for p in (argv[0], argv[2], argv[4]))
+    assert all(os.path.isabs(p) for p in (argv[0], argv[2], argv[6]))
     assert plist["StandardOutPath"] == str((fake_home / "Library" / "Logs" / "zos-device-clock.out.log").resolve())
     assert plist["StandardErrorPath"] == str((fake_home / "Library" / "Logs" / "zos-device-clock.err.log").resolve())
 
@@ -107,8 +109,33 @@ def test_install_defaults_plist_placeholder_config_and_cli_output(
     # Did NOT call launchctl bootstrap (--load is off by default); only queried list.
     assert fake_ctl.calls == [["list"]]
     assert "launchctl bootstrap gui/" in out
+    assert "launchctl kickstart -k gui/" in out
     assert "Full Disk Access" in out
     assert "launchdLabel" in out
+
+
+def test_install_load_with_fresh_placeholder_prints_kickstart_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """When --load runs before a real token is pasted, next steps explain clean stop + kickstart."""
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    bin_dir = tmp_path / "bin"
+    stub_bridge = _make_stub_exe(bin_dir / "zos-device")
+    stub_cmd = _make_stub_exe(bin_dir / "my-mcp")
+    fake_ctl = FakeLaunchctl()
+    env = {"PATH": str(bin_dir), "ZOS_DEVICE_BIN": str(stub_bridge)}
+
+    main(
+        ["install", "clock", "--load", "--", str(stub_cmd)],
+        home=fake_home,
+        env=env,
+        launchctl=fake_ctl,
+    )
+    out = capsys.readouterr().out
+    assert "stop cleanly" in out
+    assert "launchctl kickstart -k gui/" in out
+    assert "/dev.lowercaselabs.zos-device.clock" in out
 
 
 def test_install_preserves_existing_config_supports_flags_and_load(tmp_path: Path) -> None:

@@ -477,8 +477,9 @@ async def test_v331_actuator_auth_rejection_codes_and_bridge_fatal_exit(db_pool,
                 pass
         assert rot_exc.value.response.status_code == 403
 
-        # 5. Real zos-device bridge exits non-zero (3) immediately on revoked token without looping
-        proc = await asyncio.create_subprocess_exec(
+        # 5. Real zos-device bridge on revoked token:
+        #    (a) non-TTY (launchd mode) exits 0 cleanly so KeepAlive {SuccessfulExit: false} doesn't restart it
+        proc_bg = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
             "zos_device",
@@ -486,6 +487,8 @@ async def test_v331_actuator_auth_rejection_codes_and_bridge_fatal_exit(db_pool,
             ws_url,
             "--token",
             tok1,
+            "--label",
+            "dev.lowercaselabs.zos-device.probe",
             "--",
             sys.executable,
             "-c",
@@ -494,6 +497,31 @@ async def test_v331_actuator_auth_rejection_codes_and_bridge_fatal_exit(db_pool,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5.0)
-        assert proc.returncode == 3
-        assert tok1 not in (stdout.decode() + stderr.decode())
+        stdout_bg, stderr_bg = await asyncio.wait_for(proc_bg.communicate(), timeout=5.0)
+        assert proc_bg.returncode == 0
+        out_bg = stdout_bg.decode() + stderr_bg.decode()
+        assert tok1 not in out_bg
+        assert "token rejected by ZOS; stopped." in out_bg
+        assert "launchctl kickstart -k gui/" in out_bg
+
+        #    (b) --exit-code-on-auth-failure exits 3 for foreground scripts/CI
+        proc_fg = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "zos_device",
+            "--url",
+            ws_url,
+            "--token",
+            tok1,
+            "--exit-code-on-auth-failure",
+            "--",
+            sys.executable,
+            "-c",
+            "pass",
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_fg, stderr_fg = await asyncio.wait_for(proc_fg.communicate(), timeout=5.0)
+        assert proc_fg.returncode == 3
+        assert tok1 not in (stdout_fg.decode() + stderr_fg.decode())

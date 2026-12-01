@@ -131,10 +131,10 @@ async def test_run_once_relays_jsonrpc_between_ws_and_stdio(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("status", [HTTPStatus.FORBIDDEN, HTTPStatus.UNAUTHORIZED])
-async def test_fatal_http_auth_rejection_stops_reconnect_and_exits_nonzero(
+async def test_fatal_http_auth_rejection_clean_stop_and_flag_exit_code(
     status: HTTPStatus, tmp_path: Path
 ) -> None:
-    """HTTP 403/401 handshake rejection (revoked/unknown/disabled token) exits non-zero without retrying."""
+    """HTTP 403/401 handshake rejection stops without retrying: exit 0 under launchd (non-TTY), exit 3 with flag."""
     attempts = 0
 
     async def reject_handshake(connection, request):  # type: ignore[no-untyped-def]
@@ -151,10 +151,15 @@ async def test_fatal_http_auth_rejection_stops_reconnect_and_exits_nonzero(
         sleeps.append(delay)
 
     secret_token = "zos_a_revoked_secret_999"
+    cfg_file = tmp_path / "clock.toml"
     async with websockets.serve(
         unused_handler, "127.0.0.1", 0, process_request=reject_handshake
     ) as server:
         port = server.sockets[0].getsockname()[1]
+        cfg_file.write_text(
+            f'url = "ws://127.0.0.1:{port}/actuator"\ntoken = "{secret_token}"\n',
+            encoding="utf-8",
+        )
         cfg = DeviceConfig(
             url=f"ws://127.0.0.1:{port}/actuator",
             token=secret_token,
@@ -166,15 +171,16 @@ async def test_fatal_http_auth_rejection_stops_reconnect_and_exits_nonzero(
         assert attempts == 1
         assert sleeps == []
 
-        # Also verify the real CLI exits with EXIT_CODE_AUTH_FAILURE and never prints the token.
-        proc = await asyncio.create_subprocess_exec(
+        # 1. Non-TTY launchd mode (default): deliberate clean stop (exit 0) so KeepAlive {SuccessfulExit: false}
+        #    does NOT restart the agent, with clear kickstart instruction and zero token leakage.
+        proc_bg = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
             "zos_device",
-            "--url",
-            cfg.url,
-            "--token",
-            secret_token,
+            "--config",
+            str(cfg_file),
+            "--label",
+            "dev.lowercaselabs.zos-device.clock",
             "--",
             sys.executable,
             "-c",
@@ -182,11 +188,58 @@ async def test_fatal_http_auth_rejection_stops_reconnect_and_exits_nonzero(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5.0)
-        assert proc.returncode == EXIT_CODE_AUTH_FAILURE
-        combined = stdout.decode() + stderr.decode()
-        assert secret_token not in combined
-        assert "Fatal auth error" in combined
+        stdout_bg, stderr_bg = await asyncio.wait_for(proc_bg.communicate(), timeout=5.0)
+        assert proc_bg.returncode == 0
+        combined_bg = stdout_bg.decode() + stderr_bg.decode()
+        assert secret_token not in combined_bg
+        assert "token rejected by ZOS; stopped." in combined_bg
+        assert str(cfg_file) in combined_bg
+        assert "launchctl kickstart -k gui/" in combined_bg
+        assert "/dev.lowercaselabs.zos-device.clock" in combined_bg
+
+        # 2. Explicit --exit-code-on-auth-failure: exits with code 3 for scripts/CI.
+        proc_fg = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "zos_device",
+            "--url",
+            cfg.url,
+            "--token",
+            secret_token,
+            "--exit-code-on-auth-failure",
+            "--",
+            sys.executable,
+            "-c",
+            "pass",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_fg, stderr_fg = await asyncio.wait_for(proc_fg.communicate(), timeout=5.0)
+        assert proc_fg.returncode == EXIT_CODE_AUTH_FAILURE
+        combined_fg = stdout_fg.decode() + stderr_fg.decode()
+        assert secret_token not in combined_fg
+        assert "token rejected by ZOS; stopped." in combined_fg
+
+
+def test_tty_stdout_exits_with_code_3_on_auth_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """When stdout is a TTY (foreground terminal), fatal auth exits with code 3."""
+    from zos_device import main as main_mod
+
+    async def fail_auth(_cfg: DeviceConfig) -> None:
+        raise FatalAuthError("rejected", status_code=403)
+
+    monkeypatch.setattr(main_mod, "run_forever", fail_auth)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    with pytest.raises(SystemExit) as exc_info:
+        main_mod.main(
+            ["--url", "ws://127.0.0.1:9/actuator", "--token", "zos_a_tty", "--", "true"]
+        )
+    assert exc_info.value.code == EXIT_CODE_AUTH_FAILURE
+    err = capsys.readouterr().err
+    assert "token rejected by ZOS; stopped." in err
+    assert "zos_a_tty" not in err
 
 
 @pytest.mark.parametrize("close_code", [4001, 4401])

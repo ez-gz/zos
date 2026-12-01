@@ -16,13 +16,13 @@ Install `zos-device` once from `device/` (`uv tool install .`), then use `zos-de
    ```bash
    zos-device install <slug> -- <stdio-mcp-command...>
    ```
-   - Writes `~/Library/LaunchAgents/dev.lowercaselabs.zos-device.<slug>.plist` (`KeepAlive`, absolute paths only, logs in `~/Library/Logs/zos-device-<slug>.{out,err}.log`) and `~/.zos-device/<slug>.toml` (`chmod 600`) with `REPLACE_WITH_ZOS_DEVICE_TOKEN`.
+   - Writes `~/Library/LaunchAgents/dev.lowercaselabs.zos-device.<slug>.plist` (`KeepAlive: {SuccessfulExit: false}`, absolute paths only, logs in `~/Library/Logs/zos-device-<slug>.{out,err}.log`) and `~/.zos-device/<slug>.toml` (`chmod 600`) with `REPLACE_WITH_ZOS_DEVICE_TOKEN`.
    - Refuses if an agent for `<slug>` is already loaded (one connection per token) unless `--force` is passed.
-   - Prints the `launchctl bootstrap` command and FDA note rather than loading automatically (pass `--load` to bootstrap).
+   - Prints the `launchctl bootstrap` command and FDA note rather than loading automatically (pass `--load` to bootstrap; if `--load` runs before pasting a real token, it stops cleanly and needs `launchctl kickstart -k gui/$(id -u)/dev.lowercaselabs.zos-device.<slug>` after pasting).
    - Optional flags: `--config PATH`, `--label LABEL`, `--working-dir DIR`, repeatable `--env KEY=VALUE` (**never** put secrets or tokens in `--env` — the plist is world-readable).
-3. **Human step:** paste the one-time token (`zos_a_...`) and URL into `~/.zos-device/<slug>.toml` (`chmod 600`), then run the printed `launchctl bootstrap` command.
+3. **Human step:** paste the one-time token (`zos_a_...`) and URL into `~/.zos-device/<slug>.toml` (`chmod 600`), then run the printed `launchctl bootstrap` command (or `launchctl kickstart -k` after rotating a token).
 4. **Verify & manage:** run `zos-device list` (shows label, config path, and loaded/running state without reading secrets) and check `/admin/modules` (or `zos_status`). Remove with `zos-device uninstall <slug>` (keeps config unless `--purge`).
-5. **Default tiers from MCP hints:** `readOnlyHint: true` → **`read`** (allowed); `readOnlyHint: false` or omitted → **`external`** (approval required; hidden from `untrusted` clients). `zos-device` exits non-zero (`3`) immediately if a token is revoked or disabled.
+5. **Default tiers from MCP hints:** `readOnlyHint: true` → **`read`** (allowed); `readOnlyHint: false` or omitted → **`external`** (approval required; hidden from `untrusted` clients). On a revoked or disabled token, `zos-device` stops cleanly (`exit 0` under `launchd` so `KeepAlive: {SuccessfulExit: false}` does not hammer ZOS; `exit 3` in a TTY or with `--exit-code-on-auth-failure`).
 
 ## 2. Recipes
 

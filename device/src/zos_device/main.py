@@ -93,6 +93,9 @@ class DeviceConfig:
     url: str
     token: str
     command: tuple[str, ...]
+    config_path: Path | None = None
+    label: str | None = None
+    exit_code_on_auth_failure: bool = False
 
     @classmethod
     def resolve(
@@ -102,12 +105,15 @@ class DeviceConfig:
         url: str | None = None,
         token: str | None = None,
         command: Sequence[str] | None = None,
+        label: str | None = None,
+        exit_code_on_auth_failure: bool = False,
     ) -> DeviceConfig:
         """Resolve config from TOML file, env vars, and CLI overrides (CLI wins)."""
         raw_toml: dict[str, object] = {}
+        resolved_cfg: Path | None = None
         if config_path is not None:
-            resolved = config_path.expanduser()
-            raw_toml = tomllib.loads(resolved.read_text(encoding="utf-8"))
+            resolved_cfg = config_path.expanduser()
+            raw_toml = tomllib.loads(resolved_cfg.read_text(encoding="utf-8"))
 
         final_url = (
             (url or "").strip()
@@ -139,7 +145,14 @@ class DeviceConfig:
         if not final_cmd:
             raise ValueError("Missing stdio MCP server command (-- <command...> or config 'command')")
 
-        return cls(url=final_url, token=final_token, command=tuple(final_cmd))
+        return cls(
+            url=final_url,
+            token=final_token,
+            command=tuple(final_cmd),
+            config_path=resolved_cfg,
+            label=(label or "").strip() or None,
+            exit_code_on_auth_failure=exit_code_on_auth_failure,
+        )
 
 
 async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
@@ -341,12 +354,24 @@ def parse_args(argv: Sequence[str] | None = None) -> DeviceConfig:
         default=None,
         help="Optional TOML config file defining url, token, and optionally command",
     )
+    parser.add_argument(
+        "--label",
+        default=None,
+        help="Optional LaunchAgent label (used in auth-failure restart instructions)",
+    )
+    parser.add_argument(
+        "--exit-code-on-auth-failure",
+        action="store_true",
+        help="Exit with status 3 on fatal auth rejection even when stdout is not a TTY",
+    )
     ns = parser.parse_args(bridge_args)
     return DeviceConfig.resolve(
         config_path=ns.config,
         url=ns.url,
         token=ns.token,
         command=cmd_args or None,
+        label=ns.label,
+        exit_code_on_auth_failure=ns.exit_code_on_auth_failure,
     )
 
 
@@ -440,14 +465,23 @@ def _run_install_cli(
     print(f"  Logs:    {res.stdout_log}")
     print(f"           {res.stderr_log}")
     print("")
+    uid = os.getuid() if hasattr(os, "getuid") else 501
+    kickstart_cmd = f"launchctl kickstart -k gui/{uid}/{res.label}"
     print("Next steps:")
     print(f"  1. Add device '{res.slug}' in ZOS (/admin/modules -> 'Runs on your machine')")
     print(f"     and paste the url and one-time token into {res.config_path} (chmod 600).")
     if res.loaded:
         print(f"  2. LaunchAgent bootstrapped ({res.label}).")
+        if res.config_created:
+            print("     Because --load started the agent before a real token was pasted, it will")
+            print("     stop cleanly when ZOS rejects the placeholder token. After pasting your")
+            print("     token into the config file, start it with:")
+            print(f"     {kickstart_cmd}")
     else:
         print("  2. Load the LaunchAgent:")
         print(f"     {res.bootstrap_cmd}")
+        print("     (If you later update or rotate the token, restart with:")
+        print(f"     {kickstart_cmd})")
     print("  3. macOS permissions (TCC / Full Disk Access): under launchd, TCC attaches to")
     print(f"     the LaunchAgent executable ({res.zos_device_bin}) and its children inherit it.")
     print("     If your MCP server needs Full Disk Access, grant it to that executable in")
@@ -526,6 +560,17 @@ def _run_list_cli(
     return 0
 
 
+def _format_auth_stop_message(cfg: DeviceConfig) -> str:
+    cfg_hint = str(cfg.config_path) if cfg.config_path is not None else "your config"
+    if cfg.label:
+        uid = os.getuid() if hasattr(os, "getuid") else 501
+        return (
+            f"token rejected by ZOS; stopped. Fix the token in {cfg_hint} then run: "
+            f"launchctl kickstart -k gui/{uid}/{cfg.label}"
+        )
+    return f"token rejected by ZOS; stopped. Fix the token in {cfg_hint} and restart."
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -566,9 +611,11 @@ def main(
     try:
         with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(_run())
-    except FatalAuthError as exc:
-        print(f"Fatal auth error: {exc}", file=sys.stderr)
-        sys.exit(EXIT_CODE_AUTH_FAILURE)
+    except FatalAuthError:
+        print(_format_auth_stop_message(cfg), file=sys.stderr)
+        if cfg.exit_code_on_auth_failure or sys.stdout.isatty():
+            sys.exit(EXIT_CODE_AUTH_FAILURE)
+        sys.exit(0)
 
 
 if __name__ == "__main__":

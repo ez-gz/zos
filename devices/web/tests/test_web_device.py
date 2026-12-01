@@ -168,18 +168,25 @@ def test_install_web_resolves_nvm_node_and_renders_isolated_artifacts(tmp_path: 
     assert plist_path.is_file()
     plist = plistlib.loads(plist_path.read_bytes())
     assert plist["Label"] == "dev.lowercaselabs.zos-device.web"
+    assert plist["KeepAlive"] == {"SuccessfulExit": False}
     assert plist["WorkingDirectory"] == str(install_dir.resolve() / "output")
     argv = plist["ProgramArguments"]
     assert argv[0] == str(install_dir / "venv" / "bin" / "zos-device")
-    assert argv[1:4] == ["--config", str(install_dir.resolve() / "config.toml"), "--"]
-    assert argv[4] == str(node_22.resolve())
-    assert argv[5] == str(install_dir / "node_modules" / "@playwright" / "mcp" / "cli.js")
+    assert argv[1:6] == [
+        "--config",
+        str(install_dir.resolve() / "config.toml"),
+        "--label",
+        "dev.lowercaselabs.zos-device.web",
+        "--",
+    ]
+    assert argv[6] == str(node_22.resolve())
+    assert argv[7] == str(install_dir / "node_modules" / "@playwright" / "mcp" / "cli.js")
     assert "--browser" in argv and argv[argv.index("--browser") + 1] == "chromium"
     assert "--user-data-dir" in argv and argv[argv.index("--user-data-dir") + 1] == str(install_dir / "profile")
     assert "--output-dir" in argv and argv[argv.index("--output-dir") + 1] == str(install_dir / "output")
     assert "--no-webmcp" in argv
     assert "--ignore-roots" in argv
-    assert "--config" in argv[5:]
+    assert "--config" in argv[7:]
     assert plist["EnvironmentVariables"]["PLAYWRIGHT_BROWSERS_PATH"] == str(install_dir / "browsers")
     assert plist["EnvironmentVariables"]["PATH"].startswith(f"{node_22.resolve().parent}:")
 
