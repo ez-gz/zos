@@ -179,9 +179,12 @@ def _convert_upstream_tools(
         seen_exposed[exposed] = tool.name
         local_to_raw[sanitized] = tool.name
 
+        read_only: bool | None = None
         destructive: bool | None = None
         idempotent: bool | None = None
         if tool.annotations is not None:
+            if tool.annotations.read_only_hint is not None:
+                read_only = bool(tool.annotations.read_only_hint)
             if tool.annotations.destructive_hint is not None:
                 destructive = bool(tool.annotations.destructive_hint)
             idempotent = tool.annotations.idempotent_hint
@@ -190,6 +193,7 @@ def _convert_upstream_tools(
                 name=sanitized,
                 description=tool.description or "",
                 input_schema=dict(tool.input_schema or {"type": "object", "properties": {}}),
+                read_only_hint=read_only,
                 destructive_hint=destructive,
                 idempotent_hint=idempotent,
             )

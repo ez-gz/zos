@@ -634,12 +634,18 @@ class UpstreamManager:
             if isinstance(manifest_tiers, dict)
             else {}
         )
+        manifest_dynamic = (
+            str(manifest_tiers.get("dynamic") or "none").strip().lower()
+            if isinstance(manifest_tiers, dict)
+            else "none"
+        )
         catalog_slug = str(cfg.get("catalog_slug") or slug)
 
         async def _on_tools_updated(tools: list[ProviderTool]) -> None:
-            if not manifest_patterns or not tools:
+            if not manifest_patterns and manifest_dynamic != "hints":
                 return
             exposed = [(format_tool_name(slug, pt.name), pt.name) for pt in tools]
+            hints = {format_tool_name(slug, pt.name): pt.read_only_hint for pt in tools}
             await apply_manifest_tiers_for_tools(
                 self.pool,
                 principal_id=principal_id,
@@ -648,6 +654,9 @@ class UpstreamManager:
                 catalog_slug=catalog_slug,
                 patterns=manifest_patterns,
                 exposed_tools=exposed,
+                dynamic=manifest_dynamic,
+                tool_read_only_hints=hints,
+                prune_dynamic_hints=(manifest_dynamic == "hints"),
             )
 
         is_module = bool(cfg.get("is_module", False))
@@ -678,7 +687,7 @@ class UpstreamManager:
             connect_timeout_s=self._connect_timeout_s,
             auth_mode=auth_mode,
             on_auth_failed=_on_auth_failed,
-            on_tools_updated=_on_tools_updated if manifest_patterns else None,
+            on_tools_updated=_on_tools_updated if (manifest_patterns or manifest_dynamic == "hints") else None,
             caller_secret_getter=_get_module_caller_secret if is_module else None,
         )
         return _ManagedUpstream(

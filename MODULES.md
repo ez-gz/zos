@@ -52,12 +52,20 @@ help = "Short hint shown in /admin/modules"
 
 [tiers]
 default = "write"                  # read | write | external (default: external)
+dynamic = "none"                   # none (default) | hints (opt-in, apps module only)
 "inbox_list" = "read"              # exact exposed <slug>_<tool> names or glob patterns
 "inbox_read" = "read"
 "inbox_directory" = "read"
 "inbox_send" = "write"
 "inbox_archive" = "write"
 ```
+
+### Dynamic tool tiers (`[tiers] dynamic = "hints"`)
+- By default (`dynamic = "none"`), every tool exposed by a module gets its tier strictly from explicit patterns in `[tiers]` or `[tiers].default`.
+- Modules that expose user/agent-created dynamic tools (currently **only** the `apps` module) may set `dynamic = "hints"` under `[tiers]`:
+  - Explicit patterns in `[tiers]` still win first.
+  - Unmatched dynamic tools take `"read"` when the module sets `annotations.readOnlyHint = true`, and `"write"` otherwise. **ZOS never derives `"external"` from hints.**
+  - Core tracks hint-created tier rows separately in `providers.config.managed_hint_tier_patterns`. When a dynamic tool disappears on `tools/list_changed`, core prunes only rows it created from hints — **never owner tier overrides** (an owner edit via `/admin/policy` or `zos policy` unmarks the tool so it survives removal and re-addition).
 
 ### Image pinning & publishing
 - Registry images **must** be digest-pinned (`<repo>@sha256:<64-hex>`). Unpinned tags (`:latest`, `:v1`) are rejected at manifest load time.

@@ -54,19 +54,21 @@ class ConnectorTiersConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     default: Tier = "external"
+    dynamic: Literal["none", "hints"] = "none"
     patterns: dict[str, Tier] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
     def _accept_flat_tier_table(cls, data: Any) -> Any:
-        """Allow `[tiers]` to declare `default = "..."` alongside flat `"pattern" = "read"` keys."""
+        """Allow `[tiers]` to declare `default` and `dynamic` alongside flat `"pattern" = "read"` keys."""
         if not isinstance(data, dict):
             return data
         if "patterns" in data and isinstance(data["patterns"], dict):
             return data
         default_tier = data.get("default", "external")
-        patterns = {k: v for k, v in data.items() if k != "default"}
-        return {"default": default_tier, "patterns": patterns}
+        dynamic = data.get("dynamic", "none")
+        patterns = {k: v for k, v in data.items() if k not in ("default", "dynamic")}
+        return {"default": default_tier, "dynamic": dynamic, "patterns": patterns}
 
 
 class ConnectorManifest(BaseModel):

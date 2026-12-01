@@ -164,9 +164,11 @@ class ModuleManager:
             "catalog_slug": manifest.slug,
             "manifest_tiers": {
                 "default": manifest.tiers.default,
+                "dynamic": manifest.tiers.dynamic,
                 "patterns": dict(manifest.tiers.patterns),
             },
             "managed_tier_patterns": [],
+            "managed_hint_tier_patterns": [],
         }
 
     def _module_config_meta(self, manifest: ModuleManifest) -> dict[str, Any]:
@@ -181,6 +183,7 @@ class ModuleManager:
             "default_tier": manifest.tiers.default,
             "manifest_tiers": {
                 "default": manifest.tiers.default,
+                "dynamic": manifest.tiers.dynamic,
                 "patterns": dict(manifest.tiers.patterns),
             },
         }
@@ -722,8 +725,10 @@ class ModuleManager:
                 if up_existing is not None:
                     up_cfg = dict(up_existing["config"]) if isinstance(up_existing["config"], dict) else {}
                     existing_managed = list(up_cfg.get("managed_tier_patterns") or [])
+                    existing_managed_hints = list(up_cfg.get("managed_hint_tier_patterns") or [])
                     up_cfg.update(self._provider_extra_config(manifest))
                     up_cfg["managed_tier_patterns"] = existing_managed
+                    up_cfg["managed_hint_tier_patterns"] = existing_managed_hints
                     if installed.mcp_url:
                         up_cfg["url"] = validate_module_url(installed.mcp_url)
                     await conn.execute(

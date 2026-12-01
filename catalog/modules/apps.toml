@@ -1,8 +1,8 @@
 manifest_version = 2
 slug = "apps"
 name = "Apps"
-version = "0.1.0"
-description = "Host agent-built web apps with an isolated document store for each app."
+version = "0.2.0"
+description = "Host agent-built web apps with an isolated document store and declared per-app actions."
 
 [runtime]
 kind = "container"
@@ -23,7 +23,9 @@ path = "/"
 
 [tiers]
 default = "write"
+dynamic = "hints"
 apps_list = "read"
 apps_get = "read"
+apps_describe = "read"
 apps_data_get = "read"
 apps_data_query = "read"

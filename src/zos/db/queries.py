@@ -602,25 +602,38 @@ async def apply_manifest_tiers_for_tools(
     catalog_slug: str,
     patterns: dict[str, str],
     exposed_tools: list[tuple[str, str]],
+    dynamic: str = "none",
+    tool_read_only_hints: dict[str, bool | None] | None = None,
+    prune_dynamic_hints: bool = False,
 ) -> list[str]:
-    """Resolve manifest glob/exact tier patterns onto discovered tools without overriding owner tiers.
+    """Resolve manifest tier patterns (and optional `dynamic = "hints"`) without overriding owner tiers.
 
     `exposed_tools` is a list of `(exposed_name, local_sanitized_name)`.
+    When `dynamic == "hints"`, discovered tools not matched by explicit `patterns` receive
+    `"read"` if `readOnlyHint` is explicitly True, else `"write"` (never `"external"`).
+    Core tracks hint-created rows separately in `providers.config.managed_hint_tier_patterns`
+    so pruning removed dynamic tools can ONLY delete rows core itself created from hints,
+    never owner overrides.
     Returns list of newly written `tool_tiers` patterns.
     """
     from zos.policy.tiers import match_best_pattern
     from zos.router.naming import format_tool_name
 
-    if not patterns or not exposed_tools:
+    use_hints = dynamic == "hints"
+    if not patterns and not use_hints:
+        return []
+    if not exposed_tools and not (use_hints and prune_dynamic_hints):
         return []
 
+    hints = tool_read_only_hints or {}
     written: list[str] = []
+    changed_cfg = False
     async with pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
-            "SELECT tool_pattern FROM tool_tiers WHERE principal_id = %s",
+            "SELECT tool_pattern, tier FROM tool_tiers WHERE principal_id = %s",
             (principal_id,),
         )
-        existing_patterns = {str(r["tool_pattern"]) for r in await cur.fetchall()}
+        existing_tiers = {str(r["tool_pattern"]): str(r["tier"]) for r in await cur.fetchall()}
 
         cur = await conn.execute(
             "SELECT config FROM providers WHERE id = %s FOR UPDATE",
@@ -631,16 +644,39 @@ async def apply_manifest_tiers_for_tools(
             return []
         cfg = dict(prow["config"]) if isinstance(prow["config"], dict) else {}
         managed = set(cfg.get("managed_tier_patterns") or [])
+        managed_hints = set(cfg.get("managed_hint_tier_patterns") or [])
+        current_exposed = {exposed_name for exposed_name, _ in exposed_tools}
 
         for exposed_name, local_name in exposed_tools:
-            if exposed_name in existing_patterns:
-                continue
-            matched = match_best_pattern(exposed_name, patterns)
-            if matched is None and catalog_slug and catalog_slug != slug:
+            matched = match_best_pattern(exposed_name, patterns) if patterns else None
+            if matched is None and patterns and catalog_slug and catalog_slug != slug:
                 canonical_name = format_tool_name(catalog_slug, local_name)
                 matched = match_best_pattern(canonical_name, patterns)
+
+            from_hint = False
+            if matched is None and use_hints:
+                # Never derive `external` from upstream hints: readOnlyHint=True -> read, else write.
+                matched = "read" if hints.get(exposed_name) is True else "write"
+                from_hint = True
+
             if matched is None:
                 continue
+
+            if exposed_name in existing_tiers:
+                # Update ONLY rows core itself created from hints (never owner overrides or static rules).
+                if from_hint and exposed_name in managed_hints and existing_tiers[exposed_name] != matched:
+                    await conn.execute(
+                        """
+                        UPDATE tool_tiers
+                        SET tier = %s
+                        WHERE principal_id = %s AND tool_pattern = %s
+                        """,
+                        (matched, principal_id, exposed_name),
+                    )
+                    existing_tiers[exposed_name] = matched
+                    written.append(exposed_name)
+                continue
+
             ins = await conn.execute(
                 """
                 INSERT INTO tool_tiers (principal_id, tool_pattern, tier)
@@ -650,12 +686,28 @@ async def apply_manifest_tiers_for_tools(
                 (principal_id, exposed_name, matched),
             )
             if (ins.rowcount or 0) > 0:
-                existing_patterns.add(exposed_name)
+                existing_tiers[exposed_name] = matched
                 managed.add(exposed_name)
+                if from_hint:
+                    managed_hints.add(exposed_name)
                 written.append(exposed_name)
+                changed_cfg = True
 
-        if written:
+        if use_hints and prune_dynamic_hints:
+            stale_hints = sorted(managed_hints - current_exposed)
+            if stale_hints:
+                await conn.execute(
+                    "DELETE FROM tool_tiers WHERE principal_id = %s AND tool_pattern = ANY(%s)",
+                    (principal_id, stale_hints),
+                )
+                for pat in stale_hints:
+                    managed_hints.discard(pat)
+                    managed.discard(pat)
+                changed_cfg = True
+
+        if changed_cfg:
             cfg["managed_tier_patterns"] = sorted(managed)
+            cfg["managed_hint_tier_patterns"] = sorted(managed_hints)
             await conn.execute(
                 "UPDATE providers SET config = %s WHERE id = %s",
                 (Jsonb(cfg), provider_id),
@@ -669,7 +721,7 @@ async def unmark_managed_tier_pattern(
     principal_id: UUID,
     tool_pattern: str,
 ) -> None:
-    """Remove `tool_pattern` from any remote upstream's `managed_tier_patterns` after owner edit."""
+    """Remove `tool_pattern` from any remote upstream's managed tier lists after owner edit."""
     async with pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             """
@@ -681,8 +733,15 @@ async def unmark_managed_tier_pattern(
         for row in await cur.fetchall():
             cfg = dict(row["config"]) if isinstance(row["config"], dict) else {}
             managed = list(cfg.get("managed_tier_patterns") or [])
+            managed_hints = list(cfg.get("managed_hint_tier_patterns") or [])
+            changed = False
             if tool_pattern in managed:
                 cfg["managed_tier_patterns"] = [p for p in managed if p != tool_pattern]
+                changed = True
+            if tool_pattern in managed_hints:
+                cfg["managed_hint_tier_patterns"] = [p for p in managed_hints if p != tool_pattern]
+                changed = True
+            if changed:
                 await conn.execute(
                     "UPDATE providers SET config = %s WHERE id = %s",
                     (Jsonb(cfg), row["id"]),
@@ -813,7 +872,8 @@ async def delete_remote_upstream(
             await conn.execute("DELETE FROM credentials WHERE id = %s", (cred_id,))
         cfg = row["config"] if isinstance(row["config"], dict) else {}
         managed_patterns = [str(p) for p in (cfg.get("managed_tier_patterns") or []) if str(p)]
-        patterns_to_drop = sorted({f"{slug}_*", *managed_patterns})
+        managed_hints = [str(p) for p in (cfg.get("managed_hint_tier_patterns") or []) if str(p)]
+        patterns_to_drop = sorted({f"{slug}_*", *managed_patterns, *managed_hints})
         await conn.execute(
             "DELETE FROM tool_tiers WHERE principal_id = %s AND tool_pattern = ANY(%s)",
             (principal_id, patterns_to_drop),
