@@ -67,21 +67,36 @@ async def init_principal_and_space(
     pool: AsyncConnectionPool[AsyncConnection[DictRow]],
     *,
     principal_slug: str = "owner",
-    display_name: str = "Owner",
+    display_name: str | None = None,
     space_slug: str = "main",
     space_name: str = "Main",
 ) -> dict[str, Any]:
-    """Idempotently initialize principal, single space, and built-in tool tier seeds."""
+    """Idempotently initialize principal, single space, and built-in tool tier seeds.
+
+    When `display_name` is omitted (`None`), an existing principal's `display_name` is preserved
+    so re-running `zos init` (e.g. during upgrades) never resets a customized owner name.
+    """
     async with pool.connection() as conn, conn.transaction():
-        cur = await conn.execute(
-            """
+        if display_name is not None:
+            cur = await conn.execute(
+                """
                 INSERT INTO principals (slug, display_name)
                 VALUES (%s, %s)
                 ON CONFLICT (slug) DO UPDATE SET display_name = EXCLUDED.display_name
                 RETURNING id, slug, display_name
                 """,
-            (principal_slug, display_name),
-        )
+                (principal_slug, display_name),
+            )
+        else:
+            cur = await conn.execute(
+                """
+                INSERT INTO principals (slug, display_name)
+                VALUES (%s, 'Owner')
+                ON CONFLICT (slug) DO UPDATE SET slug = principals.slug
+                RETURNING id, slug, display_name
+                """,
+                (principal_slug,),
+            )
         principal = await cur.fetchone()
         assert principal is not None
         principal_id: UUID = principal["id"]
@@ -128,6 +143,49 @@ async def get_owner_display_name(
         return None
     name = str(row["display_name"] or "").strip()
     return name or None
+
+
+async def update_owner_display_name(
+    pool: AsyncConnectionPool[AsyncConnection[DictRow]],
+    *,
+    display_name: str,
+    principal_slug: str | None = None,
+) -> dict[str, Any]:
+    """Update the owner principal's `display_name` and return the updated principal row."""
+    clean = display_name.strip()
+    if not clean:
+        raise ValueError("Owner display name must be non-empty")
+    if len(clean) > 120:
+        raise ValueError("Owner display name must be at most 120 characters")
+
+    async with pool.connection() as conn, conn.transaction():
+        if principal_slug:
+            cur = await conn.execute(
+                "SELECT id, slug, display_name FROM principals WHERE slug = %s",
+                (principal_slug,),
+            )
+        else:
+            cur = await conn.execute(
+                "SELECT id, slug, display_name FROM principals ORDER BY created_at ASC LIMIT 1"
+            )
+        existing = await cur.fetchone()
+        if existing is None:
+            raise ValueError("No principal found. Run `zos init` first.")
+
+        cur = await conn.execute(
+            """
+            UPDATE principals
+            SET display_name = %s
+            WHERE id = %s
+            RETURNING id, slug, display_name
+            """,
+            (clean, existing["id"]),
+        )
+        updated = await cur.fetchone()
+        assert updated is not None
+    result = dict(updated)
+    result["previous_display_name"] = str(existing["display_name"] or "")
+    return result
 
 
 async def get_principal_and_space(

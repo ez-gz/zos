@@ -37,6 +37,7 @@ catalog_app = typer.Typer(help="Browse and install connectors from the built-in 
 module_app = typer.Typer(help="Manage installable ZOS container modules.")
 memory_app = typer.Typer(help="Export host agent memories for the memory module.")
 backup_app = typer.Typer(help="Record encrypted backup status.")
+owner_app = typer.Typer(help="Manage owner principal settings.")
 
 app.add_typer(client_app, name="client")
 app.add_typer(token_app, name="token")
@@ -49,6 +50,7 @@ app.add_typer(catalog_app, name="catalog")
 app.add_typer(module_app, name="module")
 app.add_typer(memory_app, name="memory")
 app.add_typer(backup_app, name="backup")
+app.add_typer(owner_app, name="owner")
 
 
 def _settings() -> Settings:
@@ -74,7 +76,13 @@ def migrate_cmd() -> None:
 @app.command("init")
 def init_cmd(
     principal: Annotated[str, typer.Option("--principal", help="Principal slug")] = "owner",
-    display_name: Annotated[str, typer.Option("--display-name", help="Principal display name")] = "Owner",
+    display_name: Annotated[
+        str | None,
+        typer.Option(
+            "--display-name",
+            help="Principal display name (defaults to 'Owner' on first init; preserves existing name when omitted)",
+        ),
+    ] = None,
     space: Annotated[str, typer.Option("--space", help="Default space slug")] = "main",
     space_name: Annotated[str, typer.Option("--space-name", help="Default space name")] = "Main",
 ) -> None:
@@ -84,13 +92,16 @@ def init_cmd(
         s = _settings()
         async with open_pool(s.database_url) as pool:
             await run_migrations(pool, s.migrations_dir)
-            return await init_principal_and_space(
+            res = await init_principal_and_space(
                 pool,
                 principal_slug=principal,
                 display_name=display_name,
                 space_slug=space,
                 space_name=space_name,
             )
+            if display_name is not None:
+                await notify_change(pool, kind="owner", slug="", action="rename")
+            return res
 
     res = asyncio.run(_run())
     typer.echo(
@@ -98,6 +109,50 @@ def init_cmd(
         f"space={res['space']['slug']} "
         f"tiers={res['tier_seed_count']}"
     )
+
+
+@owner_app.command("show")
+def owner_show_cmd(
+    principal: Annotated[str | None, typer.Option("--principal", help="Principal slug")] = None,
+) -> None:
+    """Print the owner principal's current display name."""
+
+    async def _run() -> dict:
+        s = _settings()
+        async with open_pool(s.database_url) as pool:
+            return await AdminService(pool).get_owner(principal_slug=principal)
+
+    try:
+        owner = asyncio.run(_run())
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(str(owner.get("display_name") or ""))
+
+
+@owner_app.command("rename")
+def owner_rename_cmd(
+    name: Annotated[str, typer.Argument(help="New owner display name shown in MCP instructions")],
+    principal: Annotated[str | None, typer.Option("--principal", help="Principal slug")] = None,
+) -> None:
+    """Update the owner display name and refresh live MCP server instructions."""
+
+    async def _run() -> dict:
+        s = _settings()
+        async with open_pool(s.database_url) as pool:
+            res = await AdminService(pool).rename_owner(
+                display_name=name,
+                principal_slug=principal,
+            )
+            await notify_change(pool, kind="owner", slug="", action="rename")
+            return res
+
+    try:
+        res = asyncio.run(_run())
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"Updated owner display_name={res['display_name']} principal={res['slug']}")
 
 
 @client_app.command("add")

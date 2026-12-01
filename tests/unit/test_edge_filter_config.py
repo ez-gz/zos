@@ -144,6 +144,23 @@ def test_install_script_syntax_and_exe_edge_persistence(tmp_path: Path) -> None:
     )
     assert r4 == {"EDGE": "exe", "DOMAIN": "", "REF": "zos-v3.1.1", "SOURCE": ""}
 
+    # --owner-name flag parses non-empty display name and rejects blank values
+    owner_harness = snippet + '\necho "OWNER_NAME=$OWNER_NAME|OWNER_NAME_SET=$OWNER_NAME_SET"\n'
+    out_ok = subprocess.check_output(
+        ["bash", "-c", owner_harness, "--", "--dir", str(tmp_path / "own"), "--edge", "none", "--owner-name", "Ada Lovelace"],
+        text=True,
+    ).strip()
+    assert out_ok == "OWNER_NAME=Ada Lovelace|OWNER_NAME_SET=1"
+
+    bad = subprocess.run(
+        ["bash", "-c", owner_harness, "--", "--dir", str(tmp_path / "own_bad"), "--edge", "none", "--owner-name", "   "],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode == 2
+    assert "--owner-name must be non-empty" in bad.stderr
+
 
 def test_install_script_validates_every_zos_image_var() -> None:
     """Every ZOS_IMAGE_* env var pinned by install.sh has a validate_digest_image check."""

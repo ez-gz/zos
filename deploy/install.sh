@@ -22,6 +22,8 @@ LOCAL_SOURCE=""
 LOCAL_SOURCE_SET=0
 UPDATE_MODE=0
 SKIP_PASSPHRASE=0
+OWNER_NAME=""
+OWNER_NAME_SET=0
 
 usage() {
   cat <<'EOF'
@@ -34,6 +36,7 @@ Options:
   --repo <git-url>                Git repository URL (default: saved or $ZOS_REPO_URL)
   --ref <git-ref>                 Git branch/tag/commit to checkout (default: saved or main)
   --local-source <path>           Copy ZOS source from a local directory instead of git clone
+  --owner-name <name>             Set owner display name used in MCP instructions (non-interactive)
   --update                        Back up first, pull/rebuild, migrate, and recreate keeping data
   --skip-passphrase               Skip interactive owner passphrase prompt (set later before login)
   -h, --help                      Show this help
@@ -59,12 +62,20 @@ while [ "$#" -gt 0 ]; do
     --repo) REPO_URL="$2"; REPO_URL_SET=1; shift 2 ;;
     --ref) GIT_REF="$2"; GIT_REF_SET=1; shift 2 ;;
     --local-source) LOCAL_SOURCE="$2"; LOCAL_SOURCE_SET=1; shift 2 ;;
+    --owner-name) OWNER_NAME="$2"; OWNER_NAME_SET=1; shift 2 ;;
     --update) UPDATE_MODE=1; shift 1 ;;
     --skip-passphrase) SKIP_PASSPHRASE=1; shift 1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if [ "${OWNER_NAME_SET}" -eq 1 ]; then
+  if [ -z "$(printf "%s" "${OWNER_NAME}" | tr -d '[:space:]')" ]; then
+    echo "Error: --owner-name must be non-empty" >&2
+    exit 2
+  fi
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Error: deploy/install.sh must be run as root (use sudo)." >&2
@@ -459,6 +470,9 @@ done
 
 # ── 6. Initialize ZOS principal/space & install default modules ────────────
 docker compose "${COMPOSE_ARGS[@]}" exec -T zos uv run --no-sync zos init --principal owner </dev/null
+if [ "${OWNER_NAME_SET}" -eq 1 ]; then
+  docker compose "${COMPOSE_ARGS[@]}" exec -T zos uv run --no-sync zos owner rename "${OWNER_NAME}" </dev/null
+fi
 
 install_or_upgrade_module() {
   local slug="$1"
@@ -510,15 +524,24 @@ if [ "${EDGE}" = "exe" ]; then
   done
 fi
 
-# ── 7. Interactive owner passphrase prompt (when not already configured) ───
+# ── 7. Interactive owner setup (passphrase & display name when not configured) ──
 if [ -z "$(get_env_val ZOS_OWNER_PASSWORD_HASH)" ] && [ "${SKIP_PASSPHRASE}" -eq 0 ]; then
   echo ""
-  echo "=== Owner Passphrase Setup ==="
-  echo "Set the passphrase used to sign into ${BASE_URL}/admin and approve OAuth clients."
+  echo "=== Owner Setup ==="
+  echo "Set your display name (used in MCP instructions) and passphrase for ${BASE_URL}/admin."
   if [ -t 0 ] && [ -r /dev/tty ]; then
     INPUT_FD="/dev/tty"
   else
     INPUT_FD="/dev/stdin"
+  fi
+  if [ "${OWNER_NAME_SET}" -eq 0 ] && [ "${INPUT_FD}" = "/dev/tty" ]; then
+    CURRENT_OWNER_NAME="$(docker compose "${COMPOSE_ARGS[@]}" exec -T zos uv run --no-sync zos owner show </dev/null 2>/dev/null || true)"
+    CURRENT_OWNER_NAME="${CURRENT_OWNER_NAME:-Owner}"
+    printf "Owner display name [%s]: " "${CURRENT_OWNER_NAME}" > /dev/tty
+    IFS= read -r INPUT_OWNER_NAME < /dev/tty || INPUT_OWNER_NAME=""
+    if [ -n "$(printf "%s" "${INPUT_OWNER_NAME}" | tr -d '[:space:]')" ] && [ "${INPUT_OWNER_NAME}" != "${CURRENT_OWNER_NAME}" ]; then
+      docker compose "${COMPOSE_ARGS[@]}" exec -T zos uv run --no-sync zos owner rename "${INPUT_OWNER_NAME}" </dev/null
+    fi
   fi
   while true; do
     if [ "${INPUT_FD}" = "/dev/tty" ]; then

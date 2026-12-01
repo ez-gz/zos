@@ -109,13 +109,18 @@ SSH into the server and run `deploy/install.sh` pinned to the release tag (`zos-
 
 > **Human step:** Never paste your owner passphrase into an AI chat.
 
-1. **Set the owner passphrase:**
-   - If you ran `install.sh` interactively, it prompts for the owner passphrase directly (**asked twice, input hidden**, hashed with Argon2id into `/opt/zos/zos/.env`).
+1. **Set the owner display name and passphrase:**
+   - If you ran `install.sh` interactively, it prompts for your display name (used in MCP instructions, defaulting to the current value) and owner passphrase (**asked twice, input hidden**, hashed with Argon2id into `/opt/zos/zos/.env`). For non-interactive runs you can pass `--owner-name "<name>"`.
    - If an agent ran `install.sh --skip-passphrase`, the installer prints `Owner passphrase NOT set — run Step 3`. SSH into the server yourself and run:
      ```bash
      sudo bash /opt/zos/zos/deploy/install.sh
      ```
-     Because `install.sh` is idempotent and reuses your persisted edge, domain, and ref/source from `/opt/zos/zos/.env`, it skips already-completed steps, prompts only for the missing owner passphrase (**asked twice, input hidden**), hashes it into `.env`, and recreates `zos`.
+     Because `install.sh` is idempotent and reuses your persisted edge, domain, and ref/source from `/opt/zos/zos/.env`, it skips already-completed steps, prompts for the owner display name and missing passphrase (**asked twice, input hidden**), hashes it into `.env`, and recreates `zos`.
+   - You can update your display name anytime later without restarting ZOS:
+     ```bash
+     docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
+       uv run --no-sync zos owner rename "Your Name"
+     ```
 2. **exe.dev only — make the HTTPS proxy public** (run from your **local machine**, not on the VM; replace `my-zos` if you chose a different VM name):
    ```bash
    ssh exe.dev share set-public my-zos

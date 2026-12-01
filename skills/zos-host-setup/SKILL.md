@@ -26,7 +26,7 @@ sudo bash /tmp/zos-install.sh --edge exe --ref <tag> --skip-passphrase
 ```
 
 Then hand these **human-only** steps to the owner:
-1. SSH into the host and run `sudo bash /opt/zos/zos/deploy/install.sh` interactively. Because the installer is idempotent and remembers `--edge`/`--domain`/`--ref`, it prompts only for the missing owner passphrase (twice, hidden), writes its Argon2id hash into `/opt/zos/zos/.env` (or generate one via `zos hash-password` in single quotes), and recreates `zos`.
+1. SSH into the host and run `sudo bash /opt/zos/zos/deploy/install.sh` interactively. Because the installer is idempotent and remembers `--edge`/`--domain`/`--ref`, it prompts only for the owner display name (defaulting to the current value; pass `--owner-name "<name>"` to set non-interactively) and missing owner passphrase (twice, hidden), writes the Argon2id hash into `/opt/zos/zos/.env` (or generate one via `zos hash-password` in single quotes), and recreates `zos`.
 2. On exe.dev, run `ssh exe.dev share set-public my-zos` from their **local machine** so OAuth and MCP clients can reach `https://my-zos.exe.xyz`.
 
 ## 3. Verify health and isolation
@@ -42,11 +42,12 @@ Confirm `"ok": true`, `memory` and `inbox` report `"online": true`, Postgres con
 ## 4. Upgrades, modules, and backups
 
 - **Upgrade:** `sudo bash /opt/zos/zos/deploy/install.sh --update --ref <tag>` takes an encrypted backup first, runs `zos migrate`, upgrades installed modules while preserving schemas and manual tier/policy overrides, and recreates containers.
-- **Modules on/off:** Manage from `/admin/modules` or via `docker compose --env-file .env -f deploy/docker-compose.yml exec zos uv run --no-sync ...`:
+- **Modules & owner settings:** Manage from `/admin/modules` or via `docker compose --env-file .env -f deploy/docker-compose.yml exec zos uv run --no-sync ...` (CLI mutations sync live to the running ZOS process via Postgres `LISTEN/NOTIFY`; no restart needed):
   - `zos module list --catalog` / `zos module list`
   - `zos module install <slug>` / `zos module upgrade <slug>`
   - `zos module disable <slug>` / `zos module enable <slug>`
   - `zos module uninstall <slug>` (keeps schema unless `--purge` is passed)
+  - `zos owner rename "<name>"` (updates MCP server instructions live)
 - **Backups:** `zos-backup.timer` runs [`deploy/backup/backup.sh`](../../deploy/backup/backup.sh) nightly into `/var/backups/zos` (AES-256-CBC with `ZOS_BACKUP_KEY`, 14 retained). Set `ZOS_BACKUP_POST_HOOK` (e.g., `rclone copy`) in `.env` for off-box sync, and rehearse restores with [`deploy/backup/restore.sh`](../../deploy/backup/restore.sh).
 
 ## 5. Troubleshooting

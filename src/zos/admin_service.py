@@ -42,6 +42,7 @@ from zos.db.queries import (
     set_client_policy,
     set_tool_tier,
     unmark_managed_tier_pattern,
+    update_owner_display_name,
 )
 from zos.db.queries import (
     disable_client as db_disable_client,
@@ -72,6 +73,38 @@ class AdminService:
         self.pool = pool
 
     # ── Mutations (shared by CLI and /admin) ──────────────────────────────
+
+    async def get_owner(
+        self,
+        *,
+        principal_slug: str | None = None,
+    ) -> dict[str, Any]:
+        p, _sp = await get_principal_and_space(self.pool, principal_slug)
+        return p
+
+    async def rename_owner(
+        self,
+        *,
+        display_name: str,
+        principal_slug: str | None = None,
+    ) -> dict[str, Any]:
+        updated = await update_owner_display_name(
+            self.pool,
+            display_name=display_name,
+            principal_slug=principal_slug,
+        )
+        p, sp = await get_principal_and_space(self.pool, updated["slug"])
+        await record_event(
+            self.pool,
+            principal_id=p["id"],
+            space_id=sp["id"],
+            event_type="owner.renamed",
+            payload={
+                "slug": p["slug"],
+                "display_name": updated["display_name"],
+            },
+        )
+        return updated
 
     async def register_bearer_client(
         self,
