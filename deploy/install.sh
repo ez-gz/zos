@@ -506,9 +506,10 @@ if [ "${UPDATE_MODE}" -eq 1 ]; then
         ;;
     esac
   done
+  # Deterministically restart zos on maintenance updates (LISTEN/NOTIFY covers ad hoc CLI use).
+  docker compose "${COMPOSE_ARGS[@]}" restart zos </dev/null
 fi
 
-# CLI module install/upgrade notifies the running ZOS server live via Postgres LISTEN/NOTIFY.
 for _ in $(seq 1 30); do
   if curl -sf "http://127.0.0.1:$(get_env_val ZOS_PORT)/healthz" >/dev/null 2>&1; then
     break

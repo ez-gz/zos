@@ -161,6 +161,12 @@ def test_install_script_syntax_and_exe_edge_persistence(tmp_path: Path) -> None:
     assert bad.returncode == 2
     assert "--owner-name must be non-empty" in bad.stderr
 
+    # Maintenance update path deterministically restarts zos after upgrading modules
+    full_script = script_path.read_text(encoding="utf-8")
+    update_block_start = full_script.index('if [ "${UPDATE_MODE}" -eq 1 ]; then')
+    update_block_end = full_script.index("\nfi\n", update_block_start)
+    assert 'docker compose "${COMPOSE_ARGS[@]}" restart zos' in full_script[update_block_start:update_block_end]
+
 
 def test_install_script_validates_every_zos_image_var() -> None:
     """Every ZOS_IMAGE_* env var pinned by install.sh has a validate_digest_image check."""
