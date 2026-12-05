@@ -27,6 +27,7 @@ One-page map of how ZOS fits together. Core owns control-plane concerns only and
 
 - **Auth & clients:** Single-owner OAuth 2.1 Authorization Server (PKCE + DCR with DB-backed redirect-host allowlist) plus static bearer tokens (`--trust-ceiling owner | untrusted`). Owner UI (`/admin`) uses its own Argon2id passphrase, signed `HttpOnly` cookie, CSRF, and global rate limiting.
 - **Policy, tiers & approvals:** Two-layer enforcement on every call (`visibility` → `allowance chain` → `audit`). Each tool has a global tier (`read`, `write`, `external`) with per-client overrides (`allow`, `require_approval`, `deny`). Approval-gated calls prompt via MCP elicitation or hold/redirect to `/admin/approvals/<id>` (AEAD-encrypted arguments purged on decision or expiry).
+- **Channels:** Core-owned `channels_*` provider behind the router. It gives agents a cursor-based event feed (long-poll, session push hints, signed webhooks) and delivers `approval.decided` events for the approval-link path. See [CHANNELS.md](CHANNELS.md).
 - **Audit:** Append-only `events` table viewable at `/admin/activity`, storing SHA-256 `args_digest` only — never raw arguments or secrets.
 - **Catalog & vault:** Checked-in connector manifests (`catalog/connectors/*.toml`, `manifest_version = 1`), container module manifests (`catalog/modules/*.toml`, `manifest_version = 2`), and an AES-256-GCM credential vault (`ZOS_SECRET_KEY`).
 
