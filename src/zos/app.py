@@ -31,6 +31,7 @@ from zos.audit import DatabaseAuditRecorder
 from zos.auth import BearerAuthASGIMiddleware, CallContext, current_call_context
 from zos.auth.oauth import create_oauth_routes
 from zos.auth.rate_limit import GlobalPassphraseRateLimiter, GlobalSlidingWindowLimiter
+from zos.channels import ChannelService, WebhookSender
 from zos.config import Settings
 from zos.db import ZOS_INSTANCE_LOCK_KEY, InstanceAdvisoryLock, create_pool, run_migrations
 from zos.db.queries import get_owner_display_name, seed_allowed_redirect_hosts
@@ -48,6 +49,7 @@ from zos.policy import (
 from zos.policy.approvals import DEFAULT_SWEEP_INTERVAL_SECONDS
 from zos.providers.actuator import ActuatorManager
 from zos.providers.base import ToolProvider
+from zos.providers.channels import ChannelsProvider
 from zos.providers.mcp_upstream import HttpClientFactory, McpUpstreamProvider
 from zos.providers.upstream_manager import UpstreamManager
 from zos.router import ProviderRegistry, SessionTracker, ToolRouter
@@ -118,6 +120,7 @@ class ZosRuntime:
     approval_manager: ApprovalManager
     module_manager: ModuleManager
     sync_listener: ProviderSyncListener
+    channels: ChannelService
 
 
 def _extract_call_context(rctx: Any) -> CallContext:
@@ -144,6 +147,7 @@ def create_app(
     module_host: ModuleHost | None = None,
     enforce_single_instance: bool = True,
     approval_sweep_interval_s: float = DEFAULT_SWEEP_INTERVAL_SECONDS,
+    webhook_sender: WebhookSender | None = None,
 ) -> Starlette:
     """Create the ZOS Starlette ASGI application."""
     cfg = settings or Settings.from_env()
@@ -161,6 +165,7 @@ def create_app(
         timeout_s=cfg.policy_engine_timeout_seconds,
     )
     audit_recorder = DatabaseAuditRecorder(pool)
+    channels = ChannelService(pool, secret_key=cfg.zos_secret_key, webhook_sender=webhook_sender)
     approval_manager = ApprovalManager(
         pool,
         secret_key=cfg.zos_secret_key,
@@ -168,6 +173,7 @@ def create_app(
         wait_seconds=cfg.approval_wait_seconds,
         ttl_seconds=cfg.approval_ttl_seconds,
         sweep_interval_s=approval_sweep_interval_s,
+        channels=channels,
     )
 
     async def confirm_tool_call(
@@ -211,6 +217,12 @@ def create_app(
         conn: Connection = rctx.session._connection
         sessions.register(conn)
         conn.exit_stack.callback(sessions.unregister, conn)
+        try:
+            call_ctx = _extract_call_context(rctx)
+        except RuntimeError:
+            return
+        channels.register_connection(call_ctx.client_id, conn)
+        conn.exit_stack.callback(channels.unregister_connection, call_ctx.client_id, conn)
 
     mcp_server = ZosMCPServer(
         "zos",
@@ -278,6 +290,7 @@ def create_app(
         approval_manager=approval_manager,
         module_manager=module_manager,
         sync_listener=sync_listener,
+        channels=channels,
     )
 
     @contextlib.asynccontextmanager
@@ -314,6 +327,7 @@ def create_app(
                 mcp_server.instructions = load_mcp_instructions(
                     owner_display_name=await get_owner_display_name(pool)
                 )
+            registry.register(ChannelsProvider(channels))
             await actuator_manager.load_registered_actuators()
             await upstream_manager.load_all_on_startup()
             for provider in extra_providers or []:
@@ -328,6 +342,8 @@ def create_app(
         finally:
             with contextlib.suppress(Exception):
                 await approval_manager.stop_sweeper()
+            with contextlib.suppress(Exception):
+                await channels.aclose()
             with contextlib.suppress(Exception):
                 await sync_listener.stop()
             with contextlib.suppress(Exception):

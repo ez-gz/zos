@@ -63,6 +63,7 @@ from zos.providers.upstream_manager import (
 )
 from zos.router import ZOS_STATUS_TOOL_NAME, ProviderRegistry, SessionTracker, format_tool_name
 from zos.router.naming import BUILTIN_PROVIDER_SLUGS, validate_device_slug, validate_upstream_slug
+from zos.router.routing import default_tier_for
 from zos.vault import CredentialStore, CredentialVault
 
 
@@ -1252,9 +1253,7 @@ class AdminService:
                 ptools = []
             for pt in ptools:
                 exposed = format_tool_name(provider.namespace, pt.name)
-                default_tier: Tier = (
-                    "read" if (provider.kind == "actuator" and pt.read_only_hint is True) else "external"
-                )
+                default_tier: Tier = default_tier_for(provider, pt)
                 _add_tool(
                     exposed,
                     provider.namespace,

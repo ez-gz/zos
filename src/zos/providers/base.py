@@ -12,7 +12,7 @@ from mcp.server.session import ServerSession
 
 from zos.auth.context import CallContext
 
-ProviderKind = Literal["hosted", "upstream", "actuator"]
+ProviderKind = Literal["hosted", "upstream", "actuator", "core"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +59,8 @@ class ProviderTool:
     read_only_hint: bool | None = None
     destructive_hint: bool | None = None
     idempotent_hint: bool | None = None
+    # Core-pinned default tier; honored only for `kind == "core"` providers (owner overrides still win).
+    tier: Literal["read", "write", "external"] | None = None
 
 
 @runtime_checkable

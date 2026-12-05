@@ -415,7 +415,7 @@ def create_admin_routes(
         kinds = {p.namespace: p.kind for p in registry.all_providers()}
         # Modules register as upstreams. Persisted provider metadata also covers offline devices.
         kinds.update(await get_provider_kinds(pool))
-        labels = {"actuator": "device", "upstream": "connector", "hosted": "built-in"}
+        labels = {"actuator": "device", "upstream": "connector", "hosted": "built-in", "core": "built-in"}
         provider_kinds = {slug: labels.get(kind, kind) for slug, kind in kinds.items()}
         provider_kinds["zos"] = "built-in"
         return _html(render_policy_page(

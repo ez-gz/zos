@@ -7,7 +7,7 @@ import re
 
 MAX_TOOL_NAME_LENGTH = 48
 RESERVED_PREFIXES = frozenset({"zos"})
-BUILTIN_PROVIDER_SLUGS = frozenset({"zos"})
+BUILTIN_PROVIDER_SLUGS = frozenset({"zos", "channels"})
 _PREFIX_RE = re.compile(r"^[a-zA-Z0-9-]+$")
 _UPSTREAM_SLUG_RE = re.compile(r"^[a-z][a-z0-9]{1,15}$")
 _DEVICE_SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
@@ -23,7 +23,7 @@ def validate_device_slug(slug: str) -> str:
         raise ValueError(
             f"Invalid device slug {slug!r}: must be 2-32 lowercase letters, digits, or hyphens (starting with a letter, no underscores)"
         )
-    if cleaned in RESERVED_PREFIXES:
+    if cleaned in RESERVED_PREFIXES or cleaned in BUILTIN_PROVIDER_SLUGS:
         raise ValueError(f"Slug {cleaned!r} is reserved for router-owned tools")
     return cleaned
 

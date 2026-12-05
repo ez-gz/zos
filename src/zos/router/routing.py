@@ -51,6 +51,20 @@ AuditRecorder = Callable[
 ]
 
 
+def default_tier_for(provider: ToolProvider, ptool: ProviderTool) -> Tier:
+    """Default tier when no explicit `tool_tiers` row matches.
+
+    Device (actuator) tools with MCP `readOnlyHint: true` default to `read`;
+    core-owned providers (e.g. `channels`) use their core-pinned `ProviderTool.tier`;
+    all other unmatched tools default to `external` (approval required).
+    """
+    if provider.kind == "actuator" and ptool.read_only_hint is True:
+        return "read"
+    if provider.kind == "core" and ptool.tier is not None:
+        return ptool.tier
+    return "external"
+
+
 class ToolRouter:
     """Merges tools from online providers, enforces policy & confirmation, and routes calls."""
 
@@ -80,14 +94,7 @@ class ToolRouter:
 
     @staticmethod
     def _default_tier_for(provider: ToolProvider, ptool: ProviderTool) -> Tier:
-        """Default tier when no explicit `tool_tiers` row matches.
-
-        Device (actuator) tools with MCP `readOnlyHint: true` default to `read`;
-        all other unmatched tools default to `external` (approval required).
-        """
-        if provider.kind == "actuator" and ptool.read_only_hint is True:
-            return "read"
-        return "external"
+        return default_tier_for(provider, ptool)
 
     async def _eval_policy(
         self,

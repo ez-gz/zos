@@ -12,7 +12,7 @@ import json
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
@@ -21,6 +21,9 @@ from psycopg_pool import AsyncConnectionPool
 from zos.audit import args_digest, record_event
 from zos.auth.context import CallContext
 from zos.vault import CredentialVault
+
+if TYPE_CHECKING:
+    from zos.channels import ChannelService
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +49,7 @@ class ApprovalManager:
         wait_seconds: float = DEFAULT_WAIT_SECONDS,
         ttl_seconds: int = DEFAULT_TTL_SECONDS,
         sweep_interval_s: float = DEFAULT_SWEEP_INTERVAL_SECONDS,
+        channels: ChannelService | None = None,
     ) -> None:
         self.pool = pool
         self.base_url = base_url.rstrip("/")
@@ -56,6 +60,7 @@ class ApprovalManager:
         self._waiters: dict[str, asyncio.Event] = {}
         self._sweeper_task: asyncio.Task[None] | None = None
         self._sweeper_stop: asyncio.Event | None = None
+        self.channels = channels
 
     def start_sweeper(self) -> None:
         """Start the periodic background expiry sweeper (idempotent)."""
@@ -214,6 +219,12 @@ class ApprovalManager:
 
         approval_id = secrets.token_urlsafe(24)
         digest = args_digest(args)
+        feed_cursor: int | None = None
+        if self.channels is not None:
+            try:
+                feed_cursor = await self.channels.head(ctx.principal_id)
+            except Exception:
+                logger.warning("Could not read channels head for approval hint", exc_info=True)
         blob = self._vault.encrypt(
             args,
             principal_id=ctx.principal_id,
@@ -301,12 +312,18 @@ class ApprovalManager:
             self._waiters.pop(approval_id, None)
 
         url = self.approval_url(approval_id)
-        return (
-            False,
+        message = (
             f"Approval pending for '{tool}'. "
             f"Please share this link with the user so they can review and approve it: {url} "
-            f"— after they approve it, retry the exact same '{tool}' call.",
+            f"— after they approve it, retry the exact same '{tool}' call."
         )
+        if feed_cursor is not None:
+            message += (
+                f" To learn the decision, call channels_poll with "
+                f'{{"cursor": "{feed_cursor}", "topics": ["approval.decided"], "wait_s": 25}} '
+                f"and look for approval_id '{approval_id}'."
+            )
+        return False, message
 
     async def decide(self, approval_id: str, *, approve: bool) -> dict[str, Any]:
         """Approve or deny a pending approval, purging encrypted args and waking any waiter."""
@@ -363,6 +380,29 @@ class ApprovalManager:
         ev = self._waiters.get(approval_id)
         if ev is not None:
             ev.set()
+
+        if self.channels is not None:
+            try:
+                await self.channels.append(
+                    principal_id=row_dict["principal_id"],
+                    space_id=row_dict["space_id"],
+                    topic="approval.decided",
+                    audience_client_id=row_dict["client_id"],
+                    payload={
+                        "approval_id": approval_id,
+                        "tool": row_dict["tool"],
+                        "outcome": new_status,
+                        "args_digest": bytes(row_dict["args_digest"]).hex(),
+                        "next": (
+                            f"retry the exact same '{row_dict['tool']}' call within the approval TTL"
+                            if approve
+                            else "do not retry; the owner denied this call"
+                        ),
+                        "expires_at": row_dict["expires_at"].isoformat(),
+                    },
+                )
+            except Exception:
+                logger.warning("Failed to append approval.decided channel event", exc_info=True)
 
         row_dict["latency_ms"] = latency_ms
         return row_dict
