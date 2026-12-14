@@ -195,6 +195,44 @@ def test_install_script_syntax_and_exe_edge_persistence(tmp_path: Path) -> None:
     assert rp_notty.returncode == 2
     assert "interactive terminal" in rp_notty.stderr
 
+    # --recovery-kit must reject an argv value, --reset-passphrase, and non-TTY invocation
+    rk_argv = subprocess.run(
+        ["bash", "-c", snippet, "--", "--dir", str(tmp_path / "rk1"), "--recovery-kit", "zosrk1-leaked"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rk_argv.returncode == 2
+    assert "takes no argument" in rk_argv.stderr
+
+    rk_combo = subprocess.run(
+        [
+            "bash",
+            "-c",
+            snippet,
+            "--",
+            "--dir",
+            str(tmp_path / "rk2"),
+            "--recovery-kit",
+            "--reset-passphrase",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rk_combo.returncode == 2
+    assert "cannot be combined" in rk_combo.stderr
+
+    rk_notty = subprocess.run(
+        ["bash", "-c", snippet, "--", "--dir", str(tmp_path / "rk3"), "--recovery-kit"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rk_notty.returncode == 2
+    assert "interactive terminal" in rk_notty.stderr
+
 
 def test_install_script_validates_every_zos_image_var() -> None:
     """Every ZOS_IMAGE_* env var pinned by install.sh has a validate_digest_image check."""

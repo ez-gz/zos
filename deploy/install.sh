@@ -23,6 +23,7 @@ LOCAL_SOURCE_SET=0
 UPDATE_MODE=0
 SKIP_PASSPHRASE=0
 RESET_PASSPHRASE=0
+RECOVERY_KIT_MODE=0
 OWNER_NAME=""
 OWNER_NAME_SET=0
 
@@ -41,6 +42,7 @@ Options:
   --update                        Back up first, pull/rebuild, migrate, and recreate keeping data
   --skip-passphrase               Skip interactive owner passphrase prompt (set later before login)
   --reset-passphrase              Prompt on /dev/tty to reset owner passphrase and invalidate admin sessions
+  --recovery-kit                  Prompt on /dev/tty for a zosrk1-... recovery kit to restore vault + backup keys
   -h, --help                      Show this help
 
 Registry images (optional, digest-pinned <repo>@sha256:<64-hex>):
@@ -75,6 +77,14 @@ while [ "$#" -gt 0 ]; do
       RESET_PASSPHRASE=1
       shift 1
       ;;
+    --recovery-kit)
+      if [ "$#" -ge 2 ] && [ "${2#-}" = "$2" ]; then
+        echo "Error: --recovery-kit takes no argument (recovery kits must never be passed on argv; you will be prompted on /dev/tty)." >&2
+        exit 2
+      fi
+      RECOVERY_KIT_MODE=1
+      shift 1
+      ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -85,9 +95,21 @@ if [ "${RESET_PASSPHRASE}" -eq 1 ] && [ "${SKIP_PASSPHRASE}" -eq 1 ]; then
   exit 2
 fi
 
+if [ "${RESET_PASSPHRASE}" -eq 1 ] && [ "${RECOVERY_KIT_MODE}" -eq 1 ]; then
+  echo "Error: --recovery-kit cannot be combined with --reset-passphrase" >&2
+  exit 2
+fi
+
 if [ "${RESET_PASSPHRASE}" -eq 1 ]; then
   if ! [ -t 0 ] || ! [ -r /dev/tty ] || ! [ -w /dev/tty ]; then
     echo "Error: --reset-passphrase requires an interactive terminal (/dev/tty) and cannot be run non-interactively." >&2
+    exit 2
+  fi
+fi
+
+if [ "${RECOVERY_KIT_MODE}" -eq 1 ]; then
+  if ! [ -t 0 ] || ! [ -r /dev/tty ] || ! [ -w /dev/tty ]; then
+    echo "Error: --recovery-kit requires an interactive terminal (/dev/tty) and cannot be run non-interactively." >&2
     exit 2
   fi
 fi
@@ -488,10 +510,52 @@ ensure_env_default "POSTGRES_DB" "zos"
 ensure_env_default "ZOS_DB_USER" "zos_app"
 ensure_env_default "ZOS_BACKUP_DIR" "/var/backups/zos"
 
+SHOW_RECOVERY_KIT=0
+if [ "${RECOVERY_KIT_MODE}" -eq 1 ]; then
+  echo ""
+  echo "=== Restore from Recovery Kit ==="
+  printf "Recovery kit (zosrk1-...): " > /dev/tty
+  IFS= read -r -s RAW_RECOVERY_KIT < /dev/tty
+  printf "\n" > /dev/tty
+  if ! printf "%s" "${RAW_RECOVERY_KIT}" | PYTHONPATH="${ZOS_DIR}/src" python3 - "${ENV_FILE}" <<'PY'
+import sys
+from pathlib import Path
+from zos.envfile import update_env_file
+from zos.recovery_kit import decode_recovery_kit
+
+env_path = Path(sys.argv[1])
+raw = sys.stdin.read()
+try:
+    keys = decode_recovery_kit(raw)
+except ValueError as exc:
+    print(f"Error: {exc}", file=sys.stderr)
+    sys.exit(2)
+update_env_file(
+    env_path,
+    {
+        "ZOS_SECRET_KEY": (keys.secret_key, False),
+        "ZOS_BACKUP_KEY": (keys.backup_key, False),
+    },
+)
+PY
+  then
+    unset RAW_RECOVERY_KIT
+    exit 2
+  fi
+  unset RAW_RECOVERY_KIT
+  echo "[install] Restored ZOS_SECRET_KEY and ZOS_BACKUP_KEY from recovery kit into ${ENV_FILE} (0600)."
+fi
+
 [ -n "$(get_env_val POSTGRES_PASSWORD)" ] || set_env_val "POSTGRES_PASSWORD" "$(gen_pw)"
 [ -n "$(get_env_val ZOS_DB_PASSWORD)" ] || set_env_val "ZOS_DB_PASSWORD" "$(gen_pw)"
-[ -n "$(get_env_val ZOS_SECRET_KEY)" ] || set_env_val "ZOS_SECRET_KEY" "$(gen_b64_key)"
-[ -n "$(get_env_val ZOS_BACKUP_KEY)" ] || set_env_val "ZOS_BACKUP_KEY" "$(gen_b64_key)"
+if [ -z "$(get_env_val ZOS_SECRET_KEY)" ]; then
+  set_env_val "ZOS_SECRET_KEY" "$(gen_b64_key)"
+  SHOW_RECOVERY_KIT=1
+fi
+if [ -z "$(get_env_val ZOS_BACKUP_KEY)" ]; then
+  set_env_val "ZOS_BACKUP_KEY" "$(gen_b64_key)"
+  SHOW_RECOVERY_KIT=1
+fi
 
 # ── 4. Prepare edge and optional digest-pinned image overrides ─────────────
 COMPOSE_ARGS=(--env-file "${ENV_FILE}" -f "${ZOS_DIR}/deploy/docker-compose.yml")
@@ -685,6 +749,9 @@ if [ -z "$(get_env_val ZOS_OWNER_PASSWORD_HASH)" ] && [ "${SKIP_PASSPHRASE}" -eq
     sleep 1
   done
   echo "[install] Owner passphrase saved (hashed with Argon2id in ${ENV_FILE})."
+  if [ "${INPUT_FD}" = "/dev/tty" ]; then
+    SHOW_RECOVERY_KIT=1
+  fi
 fi
 
 # ── 8. Install nightly encrypted backup systemd timer ──────────────────────
@@ -725,3 +792,28 @@ echo "  - Open ${BASE_URL}/admin and sign in with your owner passphrase."
 echo "  - Connect Claude / ChatGPT / Codex to ${BASE_URL}/mcp (or mint a bearer token in /admin/clients)."
 echo "  - Optional off-box backups: set ZOS_BACKUP_POST_HOOK in ${ENV_FILE} (see HOSTING.md)."
 echo "  - Updates: re-run this script with --update."
+
+if [ "${SHOW_RECOVERY_KIT}" -eq 1 ] \
+  && [ "${UPDATE_MODE}" -eq 0 ] \
+  && [ "${RECOVERY_KIT_MODE}" -eq 0 ] \
+  && [ "${SKIP_PASSPHRASE}" -eq 0 ] \
+  && [ -t 0 ] && [ -t 1 ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+  PYTHONPATH="${ZOS_DIR}/src" python3 - "${ENV_FILE}" > /dev/tty <<'PY'
+import sys
+from pathlib import Path
+from zos.envfile import read_env_file
+from zos.recovery_kit import encode_recovery_kit
+
+vals = read_env_file(Path(sys.argv[1]))
+secret_key = vals.get("ZOS_SECRET_KEY", "").strip()
+backup_key = vals.get("ZOS_BACKUP_KEY", "").strip()
+if secret_key and backup_key:
+    kit = encode_recovery_kit(secret_key=secret_key, backup_key=backup_key)
+    print("")
+    print("=== Recovery Kit (save in your password manager; never paste into chat) ===")
+    print(kit)
+    print("Keep this private. Use it with `sudo bash deploy/install.sh --recovery-kit` to")
+    print("restore vault and backup keys on a new host. Show it again anytime on a TTY via:")
+    print("  docker compose --env-file .env -f deploy/docker-compose.yml exec zos uv run --no-sync zos recovery-kit show")
+PY
+fi

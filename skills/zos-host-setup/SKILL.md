@@ -49,7 +49,7 @@ Confirm `"ok": true`, `memory` and `inbox` report `"online": true`, Postgres con
   - `zos module disable <slug>` / `zos module enable <slug>`
   - `zos module uninstall <slug>` (keeps schema unless `--purge` is passed)
   - `zos owner rename "<name>"` (updates MCP server instructions live)
-- **Backups:** `zos-backup.timer` runs [`deploy/backup/backup.sh`](../../deploy/backup/backup.sh) nightly into `/var/backups/zos` (AES-256-CBC with `ZOS_BACKUP_KEY`, 14 retained). Set `ZOS_BACKUP_POST_HOOK` (e.g., `rclone copy`) in `.env` for off-box sync, and rehearse restores with [`deploy/backup/restore.sh`](../../deploy/backup/restore.sh).
+- **Backups & recovery kit:** `zos-backup.timer` runs [`deploy/backup/backup.sh`](../../deploy/backup/backup.sh) nightly into `/var/backups/zos` (AES-256-CBC with `ZOS_BACKUP_KEY`, 14 retained). Set `ZOS_BACKUP_POST_HOOK` (e.g., `rclone copy`) in `.env` for off-box sync, and rehearse restores with [`deploy/backup/restore.sh`](../../deploy/backup/restore.sh). **👤 Human-only:** save the `zosrk1-...` recovery kit shown on interactive install (or re-display on a TTY via `zos recovery-kit show`), and restore keys on a new host with `install.sh --recovery-kit` (prompts on `/dev/tty`, never argv).
 
 ## 5. Troubleshooting
 

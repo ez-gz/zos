@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import os
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -21,9 +22,10 @@ from zos.catalog import load_catalog, load_module_catalog
 from zos.config import Settings
 from zos.db import open_pool, run_migrations
 from zos.db.queries import init_principal_and_space
-from zos.envfile import update_env_file
+from zos.envfile import read_env_file, update_env_file
 from zos.importers import IMPORTERS, dumps_jsonl
 from zos.modules import ModuleManager
+from zos.recovery_kit import encode_recovery_kit
 from zos.sync import notify_change
 
 app = typer.Typer(name="zos", help="ZOS MCP router administration CLI.", no_args_is_help=True)
@@ -39,6 +41,7 @@ module_app = typer.Typer(help="Manage installable ZOS container modules.")
 memory_app = typer.Typer(help="Export host agent memories for the memory module.")
 backup_app = typer.Typer(help="Record encrypted backup status.")
 owner_app = typer.Typer(help="Manage owner principal settings.")
+recovery_kit_app = typer.Typer(help="Inspect the ZOS recovery kit (TTY-only).")
 
 app.add_typer(client_app, name="client")
 app.add_typer(token_app, name="token")
@@ -52,6 +55,7 @@ app.add_typer(module_app, name="module")
 app.add_typer(memory_app, name="memory")
 app.add_typer(backup_app, name="backup")
 app.add_typer(owner_app, name="owner")
+app.add_typer(recovery_kit_app, name="recovery-kit")
 
 
 def _settings() -> Settings:
@@ -1003,3 +1007,58 @@ def hash_password_cmd(
 ) -> None:
     """Generate an Argon2id hash for ZOS_OWNER_PASSWORD_HASH."""
     typer.echo(PasswordHasher().hash(password))
+
+
+@recovery_kit_app.command("show")
+def recovery_kit_show_cmd(
+    env_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--env-file",
+            help="Path to the ZOS .env file (defaults to .env if present, else process env)",
+        ),
+    ] = None,
+) -> None:
+    """Print the versioned ZOS recovery kit (`zosrk1-...`) on an interactive TTY only."""
+    if not _is_interactive_tty():
+        typer.echo(
+            "Error: `zos recovery-kit show` requires an interactive terminal (TTY) and "
+            "refuses to print secrets to pipes or non-interactive sessions.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    if env_file is not None:
+        if not env_file.is_file():
+            typer.echo(f"Error: env file not found: {env_file}", err=True)
+            raise typer.Exit(code=2)
+        env_vals = read_env_file(env_file)
+        secret_key = env_vals.get("ZOS_SECRET_KEY", "").strip()
+        backup_key = env_vals.get("ZOS_BACKUP_KEY", "").strip()
+    else:
+        default_env = Path(".env")
+        env_vals = read_env_file(default_env) if default_env.is_file() else {}
+        secret_key = (env_vals.get("ZOS_SECRET_KEY") or os.environ.get("ZOS_SECRET_KEY", "")).strip()
+        backup_key = (env_vals.get("ZOS_BACKUP_KEY") or os.environ.get("ZOS_BACKUP_KEY", "")).strip()
+
+    missing = [
+        name
+        for name, val in (("ZOS_SECRET_KEY", secret_key), ("ZOS_BACKUP_KEY", backup_key))
+        if not val
+    ]
+    if missing:
+        typer.echo(
+            f"Error: missing required key(s): {', '.join(missing)}. "
+            "Pass --env-file /opt/zos/.env or run inside the ZOS container.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    try:
+        kit = encode_recovery_kit(secret_key=secret_key, backup_key=backup_key)
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+    typer.echo("ZOS Recovery Kit (save in your password manager; never paste into chat):")
+    typer.echo(kit)

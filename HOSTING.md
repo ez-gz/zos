@@ -234,7 +234,19 @@ To copy every encrypted backup off-box (S3, Cloudflare R2, Backblaze B2, Google 
    ```bash
    sudo /opt/zos/deploy/backup/backup.sh
    ```
-4. **Store `ZOS_BACKUP_KEY` and `ZOS_SECRET_KEY` in your password manager.** Without `ZOS_BACKUP_KEY` the backup cannot be decrypted; without `ZOS_SECRET_KEY` encrypted vault credentials and module secrets cannot be decrypted after restore.
+4. **👤 Save your Recovery Kit (`zosrk1-...`) in your password manager.** It packages both `ZOS_SECRET_KEY` (vault & module encryption) and `ZOS_BACKUP_KEY` (backup decryption) into a single versioned string.
+   - An interactive install (`install.sh` on a TTY without `--skip-passphrase`) displays your recovery kit once on `/dev/tty` at the end of setup.
+   - To view it again later on an interactive terminal (**TTY-only** — refuses to print to pipes or non-interactive agent sessions):
+     ```bash
+     cd /opt/zos
+     docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
+       uv run --no-sync zos recovery-kit show
+     ```
+   - To restore vault and backup keys on a fresh host before restoring an encrypted backup, pass `--recovery-kit` (boolean flag — never pass the kit on argv; it prompts with hidden input on `/dev/tty`):
+     ```bash
+     sudo bash /tmp/zos-install.sh --edge exe --ref v3.4.0 --recovery-kit
+     ```
+   - Without `ZOS_BACKUP_KEY` encrypted backups cannot be decrypted; without `ZOS_SECRET_KEY` encrypted vault credentials and module secrets cannot be decrypted after restore. Never paste your recovery kit into AI chat.
 
 ---
 

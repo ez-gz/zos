@@ -70,6 +70,7 @@ REPO_PATH_PREFIXES = (
 SECRET_OR_PERSONAL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("zos device token", re.compile(r"\bzos_a_[A-Za-z0-9_-]{8,}\b")),
     ("zos bearer token", re.compile(r"\bzos_t_[A-Za-z0-9_-]{8,}\b")),
+    ("zos recovery kit", re.compile(r"\bzosrk1-[A-Za-z0-9_-]{20,}\b")),
     ("github pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("api key", re.compile(r"\b(?:sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})\b")),
     ("private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),

@@ -258,11 +258,15 @@ Attributed to the dedicated `memory-import` client and audited as `memory.import
 
 Verified end-to-end portability runbook (non-superuser Postgres role + encrypted backup restore + digest-pinned module image pull):
 
-1. **Take a fresh encrypted backup on the old host:**
+1. **Take a fresh encrypted backup on the old host (and make sure you have your Recovery Kit):**
    ```bash
    ./deploy/backup/backup.sh
    ```
-   Copy the newest `zos-backup-<ts>.dump.enc` file and your `.env` secrets (`ZOS_SECRET_KEY`, `ZOS_OWNER_PASSWORD_HASH`, `ZOS_BACKUP_KEY`, and optional `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`) securely to the new host.
+   Copy the newest `zos-backup-<ts>.dump.enc` file to the new host. To transfer `ZOS_SECRET_KEY` and `ZOS_BACKUP_KEY` cleanly without manually copying `.env`, save your **Recovery Kit** (`zosrk1-...`) from the old host on an interactive TTY (`docker compose --env-file .env -f deploy/docker-compose.yml exec zos uv run --no-sync zos recovery-kit show`) and run the installer on the new host with `--recovery-kit` (prompts with hidden input on `/dev/tty`; never pass the recovery kit on argv):
+   ```bash
+   sudo bash /tmp/zos-install.sh --edge <edge> --ref v3.4.0 --recovery-kit
+   ```
+   *(Alternatively, copy `.env` secrets — `ZOS_SECRET_KEY`, `ZOS_OWNER_PASSWORD_HASH`, `ZOS_BACKUP_KEY` — securely to the new host.)*
 
 2. **Prepare `.env` on the new host** (`chmod 600 .env`):
    - Set `ZOS_BASE_URL` to the new host's URL (`https://zos.<your-domain>` behind a tunnel, or `http://localhost:8787` locally).
