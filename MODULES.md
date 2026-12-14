@@ -1,5 +1,7 @@
 # ZOS Module Contract v1.1
 
+> **Stability:** Experimental — the module contract and manifest format may evolve between releases. See [README.md § Stability](README.md#stability).
+
 A ZOS module is a standalone MCP server (in any language) packaged as a container with a checked-in manifest. ZOS owns authentication, policy, approvals, audit logging, Postgres schema provisioning, and reverse-proxying the module's human UI under `/admin/m/<slug>/`.
 
 Core (`src/zos/`) never imports module code, and modules never import `zos`. First-party reference modules live under `modules/` (e.g. `inbox`, `memory`, `google`, `files`).

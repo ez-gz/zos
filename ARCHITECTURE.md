@@ -50,6 +50,7 @@ Six portable [Agent Skills](skills/README.md) (`zos-host-setup`, `zos-connect-cl
 
 ## Further reading
 
+- [README.md § Stability](README.md#stability) — Stable client interfaces vs. experimental extension contracts
 - [HOSTING.md](HOSTING.md) — Linux server deployment (`deploy/install.sh`, edges, upgrades, backups)
 - [INVARIANTS.md](INVARIANTS.md) — Architectural and security invariants mapped to tests
 - [MODULES.md](MODULES.md) — Module Contract v1.1 · [DEVICES.md](DEVICES.md) — Bridging local MCP servers

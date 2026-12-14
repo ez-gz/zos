@@ -142,6 +142,13 @@ A ZOS module is a standalone MCP server (in any language) with a manifest in `ca
 - **Append-only audit log:** Every tool call, auth failure, policy change, and approval decision is logged to `events` using SHA-256 argument digests — raw tool arguments are never stored in the audit log.
 - **Defense in depth:** Global passphrase rate limiting across all login/connect forms, DCR redirect host allowlist and client caps, `127.0.0.1`-only container port bindings, and a dedicated Python binary for `mac-mcp` Full Disk Access.
 
+## Stability
+
+ZOS is in daily personal use, with a clear line between interfaces we keep stable for connected clients and internal extension surfaces that are still evolving:
+
+- **Stable:** the `/mcp` Streamable-HTTP endpoint, OAuth 2.1 + DCR client flow, and core + default-module tool names (`zos_status`, `memory_*`, `inbox_*`).
+- **Experimental (may change between releases):** the container module contract ([MODULES.md](MODULES.md)), the `/actuator` device protocol ([DEVICES.md](DEVICES.md)), the connector/module catalog manifest formats ([catalog/README.md](catalog/README.md)), the apps manifest (`zos-app.json`, [modules/apps/README.md](modules/apps/README.md)), and the channels event feed ([CHANNELS.md](CHANNELS.md)).
+
 ## Further reading
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): one-page map of core, connectors, modules, devices, skills, and satellite projects
@@ -158,3 +165,7 @@ A ZOS module is a standalone MCP server (in any language) with a manifest in `ca
 - [ez-gz/mac-mcp](https://github.com/ez-gz/mac-mcp) — Standalone Mac MCP server setup and tools
 - [ez-gz/daemons](https://github.com/ez-gz/daemons) — Optional macOS menu bar app for managing local services and LaunchAgents
 - [catalog/README.md](catalog/README.md) — Remote MCP connector catalog and manifest format
+
+## License
+
+MIT — see [LICENSE](LICENSE).
