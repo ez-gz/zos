@@ -10,9 +10,12 @@ import pytest
 from typer.testing import CliRunner
 
 from zos import cli as zos_cli
+from zos.envfile import read_env_file
 from zos.recovery_kit import (
     RECOVERY_KIT_PREFIX,
+    RecoveryKitConflictError,
     RecoveryKitKeys,
+    apply_recovery_kit_to_env,
     decode_recovery_kit,
     encode_recovery_kit,
 )
@@ -143,40 +146,106 @@ def test_recovery_kit_show_tty_from_env_file_and_process_env(
 
 
 def test_recovery_kit_and_envfile_are_stdlib_only_for_installer(tmp_path: Path) -> None:
-    """deploy/install.sh imports zos.recovery_kit and zos.envfile under host python3 without a venv."""
+    """deploy/install.sh's embedded --recovery-kit block runs under host python3 without a venv
+    and handles fresh-host restore, no-op-on-same, and refuse-on-differ without printing values.
+    """
+    import os
+    import re
     import stat
     import subprocess
     import sys
 
-    src_dir = Path(__file__).resolve().parents[2] / "src"
+    zos_root = Path(__file__).resolve().parents[2]
+    src_dir = zos_root / "src"
+    install_sh = (zos_root / "deploy" / "install.sh").read_text(encoding="utf-8")
+    m = re.search(
+        r'RECOVERY_KIT_STATUS="\$\(printf "%s" "\$\{RAW_RECOVERY_KIT\}" \| PYTHONPATH="\$\{ZOS_DIR\}/src" python3 - "\$\{ENV_FILE\}" <<\'PY\'\n(.*?)\nPY\n',
+        install_sh,
+        re.DOTALL,
+    )
+    assert m is not None, "Could not locate --recovery-kit Python block in deploy/install.sh"
+    installer_py = m.group(1)
+
+    def _run_installer_block(env_file: Path, kit_text: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-S", "-c", installer_py, str(env_file)],
+            input=kit_text,
+            env={"PYTHONPATH": str(src_dir), "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    secret_a = "restored-secret-key-alpha"
+    backup_a = "restored-backup-key-alpha"
+    secret_b = "different-secret-key-beta"
+    backup_b = "different-backup-key-beta"
+    kit_a = encode_recovery_kit(secret_key=secret_a, backup_key=backup_a)
+    kit_diff_secret = encode_recovery_kit(secret_key=secret_b, backup_key=backup_a)
+    kit_diff_backup = encode_recovery_kit(secret_key=secret_a, backup_key=backup_b)
+    kit_diff_both = encode_recovery_kit(secret_key=secret_b, backup_key=backup_b)
+
+    # 1. Fresh-host restore: .env has only non-key defaults (no ZOS_SECRET_KEY / ZOS_BACKUP_KEY yet)
     env_file = tmp_path / ".env"
     env_file.write_text("POSTGRES_PASSWORD=keep-pg\n", encoding="utf-8")
-    kit = encode_recovery_kit(secret_key="restored-secret-key", backup_key="restored-backup-key")
-
-    res = subprocess.run(
-        [
-            sys.executable,
-            "-S",
-            "-c",
-            (
-                "import sys; sys.path.insert(0, sys.argv[1]); "
-                "from pathlib import Path; "
-                "from zos.envfile import read_env_file, update_env_file; "
-                "from zos.recovery_kit import decode_recovery_kit; "
-                "keys = decode_recovery_kit(sys.stdin.read()); "
-                "update_env_file(Path(sys.argv[2]), {'ZOS_SECRET_KEY': (keys.secret_key, False), 'ZOS_BACKUP_KEY': (keys.backup_key, False)}); "
-                "vals = read_env_file(Path(sys.argv[2])); "
-                "assert vals['POSTGRES_PASSWORD'] == 'keep-pg'; "
-                "assert vals['ZOS_SECRET_KEY'] == 'restored-secret-key'; "
-                "assert vals['ZOS_BACKUP_KEY'] == 'restored-backup-key'"
-            ),
-            str(src_dir),
-            str(env_file),
-        ],
-        input=kit,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, res.stderr
+    r_fresh = _run_installer_block(env_file, kit_a)
+    assert r_fresh.returncode == 0, r_fresh.stderr
+    assert r_fresh.stdout == "restored"
+    assert secret_a not in (r_fresh.stdout + r_fresh.stderr)
+    assert backup_a not in (r_fresh.stdout + r_fresh.stderr)
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+    assert read_env_file(env_file) == {
+        "POSTGRES_PASSWORD": "keep-pg",
+        "ZOS_SECRET_KEY": secret_a,
+        "ZOS_BACKUP_KEY": backup_a,
+    }
+
+    # 2. Identical existing keys -> no-op (exit 0, file content untouched, no secrets printed)
+    before_bytes = env_file.read_bytes()
+    r_same = _run_installer_block(env_file, kit_a)
+    assert r_same.returncode == 0, r_same.stderr
+    assert r_same.stdout == "unchanged"
+    assert env_file.read_bytes() == before_bytes
+    assert secret_a not in (r_same.stdout + r_same.stderr)
+    assert backup_a not in (r_same.stdout + r_same.stderr)
+
+    # 3. Differing keys -> refuse with non-zero exit, preserve .env, never print any key value
+    for bad_kit, expected_name in (
+        (kit_diff_secret, "ZOS_SECRET_KEY"),
+        (kit_diff_backup, "ZOS_BACKUP_KEY"),
+        (kit_diff_both, "ZOS_SECRET_KEY and ZOS_BACKUP_KEY"),
+    ):
+        r_diff = _run_installer_block(env_file, bad_kit)
+        assert r_diff.returncode == 2
+        assert expected_name in r_diff.stderr
+        assert "refusing to overwrite" in r_diff.stderr.lower()
+        combined = r_diff.stdout + r_diff.stderr
+        for leaked in (secret_a, backup_a, secret_b, backup_b, bad_kit):
+            assert leaked not in combined
+        assert env_file.read_bytes() == before_bytes
+
+
+def test_apply_recovery_kit_fresh_brand_new_file_and_conflict_error(tmp_path: Path) -> None:
+    """apply_recovery_kit_to_env handles brand-new missing .env, identical no-op, and conflicts."""
+    import stat
+
+    env_file = tmp_path / "fresh" / ".env"
+    kit1 = encode_recovery_kit(secret_key="sec-one-111", backup_key="bak-one-111")
+    kit2 = encode_recovery_kit(secret_key="sec-two-222", backup_key="bak-one-111")
+
+    assert apply_recovery_kit_to_env(env_file, kit1) == "restored"
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+    assert read_env_file(env_file) == {
+        "ZOS_SECRET_KEY": "sec-one-111",
+        "ZOS_BACKUP_KEY": "bak-one-111",
+    }
+
+    assert apply_recovery_kit_to_env(env_file, kit1) == "unchanged"
+
+    with pytest.raises(RecoveryKitConflictError) as exc_info:
+        apply_recovery_kit_to_env(env_file, kit2)
+    msg = str(exc_info.value)
+    assert "ZOS_SECRET_KEY" in msg
+    assert "sec-one-111" not in msg
+    assert "sec-two-222" not in msg
+    assert read_env_file(env_file)["ZOS_SECRET_KEY"] == "sec-one-111"

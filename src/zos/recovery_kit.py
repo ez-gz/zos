@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from zos.envfile import read_env_file, update_env_file
 
 RECOVERY_KIT_VERSION = 1
 RECOVERY_KIT_PREFIX = f"zosrk{RECOVERY_KIT_VERSION}-"
 _B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+class RecoveryKitConflictError(ValueError):
+    """Raised when a recovery kit conflicts with existing keys in `.env`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,3 +83,49 @@ def decode_recovery_kit(kit: str) -> RecoveryKitKeys:
     secret_key = _validate_key_value("ZOS_SECRET_KEY", data["s"])
     backup_key = _validate_key_value("ZOS_BACKUP_KEY", data["b"])
     return RecoveryKitKeys(secret_key=secret_key, backup_key=backup_key)
+
+
+def apply_recovery_kit_to_env(
+    env_path: Path, kit: str
+) -> Literal["restored", "unchanged"]:
+    """Apply a recovery kit to `.env` safely without overwriting differing existing keys.
+
+    - If `.env` already has a non-empty `ZOS_SECRET_KEY` or `ZOS_BACKUP_KEY` whose value
+      differs from the kit, raises `RecoveryKitConflictError` (never including key values).
+    - If `.env` already holds identical values for both keys, returns `"unchanged"` as a no-op.
+    - Otherwise atomically writes both keys with mode `0600` and returns `"restored"`.
+    """
+    keys = decode_recovery_kit(kit)
+    existing = read_env_file(env_path)
+    existing_secret = existing.get("ZOS_SECRET_KEY", "").strip()
+    existing_backup = existing.get("ZOS_BACKUP_KEY", "").strip()
+
+    conflicts: list[str] = []
+    if existing_secret and not hmac.compare_digest(existing_secret, keys.secret_key):
+        conflicts.append("ZOS_SECRET_KEY")
+    if existing_backup and not hmac.compare_digest(existing_backup, keys.backup_key):
+        conflicts.append("ZOS_BACKUP_KEY")
+
+    if conflicts:
+        joined = " and ".join(conflicts)
+        raise RecoveryKitConflictError(
+            f"Refusing to overwrite existing {joined} in {env_path} with a different recovery kit. "
+            "Overwriting keys on an existing host breaks encrypted vault credentials and backups."
+        )
+
+    if (
+        existing_secret
+        and existing_backup
+        and hmac.compare_digest(existing_secret, keys.secret_key)
+        and hmac.compare_digest(existing_backup, keys.backup_key)
+    ):
+        return "unchanged"
+
+    update_env_file(
+        env_path,
+        {
+            "ZOS_SECRET_KEY": (keys.secret_key, False),
+            "ZOS_BACKUP_KEY": (keys.backup_key, False),
+        },
+    )
+    return "restored"

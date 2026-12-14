@@ -125,7 +125,7 @@ SSH into the server and run `deploy/install.sh` pinned to the release tag (`v3.4
      ```bash
      sudo bash /opt/zos/deploy/install.sh --reset-passphrase
      ```
-     *(Or run `uv run zos owner set-passphrase --env-file /opt/zos/.env` interactively on a TTY and recreate `zos`.)* Both commands require an interactive terminal (`/dev/tty`), never accept a passphrase on argv, prompt twice with hidden input, write the new Argon2id hash atomically to `/opt/zos/.env` (`0600`), and **immediately invalidate all existing `/admin` sessions** once `zos` restarts. Never run this through an agent.
+     This command requires an interactive terminal (`/dev/tty`), never accepts a passphrase on argv, prompts twice with hidden input, writes the new Argon2id hash atomically to `/opt/zos/.env` (`0600`), recreates `zos`, and **immediately invalidates all existing `/admin` sessions**. Never run this through an agent.
 2. **exe.dev only — make the HTTPS proxy public** (run from your **local machine**, not on the VM; replace `my-zos` if you chose a different VM name):
    ```bash
    ssh exe.dev share set-public my-zos

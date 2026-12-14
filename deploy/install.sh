@@ -517,33 +517,30 @@ if [ "${RECOVERY_KIT_MODE}" -eq 1 ]; then
   printf "Recovery kit (zosrk1-...): " > /dev/tty
   IFS= read -r -s RAW_RECOVERY_KIT < /dev/tty
   printf "\n" > /dev/tty
-  if ! printf "%s" "${RAW_RECOVERY_KIT}" | PYTHONPATH="${ZOS_DIR}/src" python3 - "${ENV_FILE}" <<'PY'
+  if ! RECOVERY_KIT_STATUS="$(printf "%s" "${RAW_RECOVERY_KIT}" | PYTHONPATH="${ZOS_DIR}/src" python3 - "${ENV_FILE}" <<'PY'
 import sys
 from pathlib import Path
-from zos.envfile import update_env_file
-from zos.recovery_kit import decode_recovery_kit
+from zos.recovery_kit import apply_recovery_kit_to_env
 
 env_path = Path(sys.argv[1])
 raw = sys.stdin.read()
 try:
-    keys = decode_recovery_kit(raw)
+    status = apply_recovery_kit_to_env(env_path, raw)
 except ValueError as exc:
     print(f"Error: {exc}", file=sys.stderr)
     sys.exit(2)
-update_env_file(
-    env_path,
-    {
-        "ZOS_SECRET_KEY": (keys.secret_key, False),
-        "ZOS_BACKUP_KEY": (keys.backup_key, False),
-    },
-)
+print(status, end="")
 PY
-  then
+  )"; then
     unset RAW_RECOVERY_KIT
     exit 2
   fi
   unset RAW_RECOVERY_KIT
-  echo "[install] Restored ZOS_SECRET_KEY and ZOS_BACKUP_KEY from recovery kit into ${ENV_FILE} (0600)."
+  if [ "${RECOVERY_KIT_STATUS}" = "unchanged" ]; then
+    echo "[install] Recovery kit matches existing ZOS_SECRET_KEY and ZOS_BACKUP_KEY in ${ENV_FILE} (no changes made)."
+  else
+    echo "[install] Restored ZOS_SECRET_KEY and ZOS_BACKUP_KEY from recovery kit into ${ENV_FILE} (0600)."
+  fi
 fi
 
 [ -n "$(get_env_val POSTGRES_PASSWORD)" ] || set_env_val "POSTGRES_PASSWORD" "$(gen_pw)"
