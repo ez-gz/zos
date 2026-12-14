@@ -38,6 +38,6 @@ Moving a host from `zamborg/lowercaseLabs` (`/opt/zos/zos`):
 1. Take a backup.
 2. Clone `ez-gz/zos` at `v3.4.0` into `/opt/zos`.
 3. Move `.env` to `/opt/zos/.env` (mode 0600).
-4. Run `sudo bash /opt/zos/deploy/install.sh --update --ref v3.4.0`.
+4. Run `sudo bash /opt/zos/deploy/install.sh --update --ref v3.4.0 --repo https://github.com/ez-gz/zos.git`. Without `--repo`, the installer reuses the saved lowercaseLabs URL from `.env`.
 
 Docker volumes carry over, because the Compose project name is unchanged. You'll need to sign in to `/admin` again once.
