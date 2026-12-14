@@ -42,6 +42,7 @@ Confirm `"ok": true`, `memory` and `inbox` report `"online": true`, Postgres con
 ## 4. Upgrades, modules, and backups
 
 - **Upgrade:** `sudo bash /opt/zos/deploy/install.sh --update --ref <tag>` takes an encrypted backup first, runs `zos migrate`, upgrades installed modules while preserving schemas and manual tier/policy overrides, and recreates containers.
+- **Reset owner passphrase (👤 human-only, interactive TTY):** SSH into the host and run `sudo bash /opt/zos/deploy/install.sh --reset-passphrase` (or `zos owner set-passphrase --env-file /opt/zos/.env` + recreate `zos`). Prompts twice with hidden input on `/dev/tty` (never accepts a value on argv) and invalidates all active `/admin` sessions.
 - **Modules & owner settings:** Manage from `/admin/modules` or via `docker compose --env-file .env -f deploy/docker-compose.yml exec zos uv run --no-sync ...` (CLI mutations sync live to the running ZOS process via Postgres `LISTEN/NOTIFY`; no restart needed):
   - `zos module list --catalog` / `zos module list`
   - `zos module install <slug>` / `zos module upgrade <slug>`

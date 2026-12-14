@@ -21,6 +21,7 @@ from zos.catalog import load_catalog, load_module_catalog
 from zos.config import Settings
 from zos.db import open_pool, run_migrations
 from zos.db.queries import init_principal_and_space
+from zos.envfile import update_env_file
 from zos.importers import IMPORTERS, dumps_jsonl
 from zos.modules import ModuleManager
 from zos.sync import notify_change
@@ -55,6 +56,14 @@ app.add_typer(owner_app, name="owner")
 
 def _settings() -> Settings:
     return Settings.from_env()
+
+
+def _is_interactive_tty() -> bool:
+    return bool(sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def _prompt_hidden(prompt: str) -> str:
+    return getpass.getpass(prompt)
 
 
 @app.command("migrate")
@@ -153,6 +162,50 @@ def owner_rename_cmd(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(f"Updated owner display_name={res['display_name']} principal={res['slug']}")
+
+
+@owner_app.command("set-passphrase")
+def owner_set_passphrase_cmd(
+    env_file: Annotated[
+        Path,
+        typer.Option(
+            "--env-file",
+            help="Path to the ZOS .env file to update (default: .env)",
+        ),
+    ] = Path(".env"),
+) -> None:
+    """Interactively set or reset the owner passphrase in .env (TTY-only, never takes argv)."""
+    if not _is_interactive_tty():
+        typer.echo(
+            "Error: `zos owner set-passphrase` requires an interactive terminal (TTY). "
+            "Run it directly over SSH as a human.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    if not env_file.is_file():
+        typer.echo(
+            f"Error: env file not found: {env_file} (pass --env-file /opt/zos/.env)",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    pass1 = _prompt_hidden("New owner passphrase: ")
+    if not pass1:
+        typer.echo("Error: passphrase cannot be empty.", err=True)
+        raise typer.Exit(code=2)
+    pass2 = _prompt_hidden("Confirm new owner passphrase: ")
+    if pass1 != pass2:
+        typer.echo("Error: passphrases did not match.", err=True)
+        raise typer.Exit(code=2)
+
+    pw_hash = PasswordHasher().hash(pass1)
+    update_env_file(env_file, {"ZOS_OWNER_PASSWORD_HASH": (pw_hash, True)})
+    typer.echo(
+        f"Updated ZOS_OWNER_PASSWORD_HASH in {env_file} (chmod 0600). "
+        "Recreate ZOS to apply and invalidate existing /admin sessions:\n"
+        f"  docker compose --env-file {env_file} -f deploy/docker-compose.yml up -d --force-recreate zos"
+    )
 
 
 @client_app.command("add")

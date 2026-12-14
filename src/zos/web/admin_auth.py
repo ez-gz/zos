@@ -29,9 +29,17 @@ ADMIN_SECURITY_HEADERS: dict[str, str] = {
 
 
 def derive_session_signing_key(*, secret_key: str, owner_password_hash: str) -> bytes:
-    """Derive a dedicated 32-byte HMAC-SHA256 signing key for /admin session cookies."""
-    seed = secret_key or owner_password_hash or secrets.token_hex(32)
-    return hashlib.sha256(b"zos-admin-session-v1:" + seed.encode("utf-8")).digest()
+    """Derive a dedicated 32-byte HMAC-SHA256 signing key for /admin session cookies.
+
+    Mixes both ZOS_SECRET_KEY and ZOS_OWNER_PASSWORD_HASH so resetting the owner
+    passphrase (which produces a new Argon2id hash with a fresh random salt)
+    immediately invalidates all existing owner admin session cookies.
+    """
+    if not secret_key and not owner_password_hash:
+        material = secrets.token_hex(32).encode()
+    else:
+        material = f"{secret_key}\x00{owner_password_hash}".encode()
+    return hashlib.sha256(b"zos-admin-session-v2:" + material).digest()
 
 
 @dataclass(frozen=True, slots=True)

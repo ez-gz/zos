@@ -22,6 +22,7 @@ LOCAL_SOURCE=""
 LOCAL_SOURCE_SET=0
 UPDATE_MODE=0
 SKIP_PASSPHRASE=0
+RESET_PASSPHRASE=0
 OWNER_NAME=""
 OWNER_NAME_SET=0
 
@@ -39,6 +40,7 @@ Options:
   --owner-name <name>             Set owner display name used in MCP instructions (non-interactive)
   --update                        Back up first, pull/rebuild, migrate, and recreate keeping data
   --skip-passphrase               Skip interactive owner passphrase prompt (set later before login)
+  --reset-passphrase              Prompt on /dev/tty to reset owner passphrase and invalidate admin sessions
   -h, --help                      Show this help
 
 Registry images (optional, digest-pinned <repo>@sha256:<64-hex>):
@@ -65,10 +67,30 @@ while [ "$#" -gt 0 ]; do
     --owner-name) OWNER_NAME="$2"; OWNER_NAME_SET=1; shift 2 ;;
     --update) UPDATE_MODE=1; shift 1 ;;
     --skip-passphrase) SKIP_PASSPHRASE=1; shift 1 ;;
+    --reset-passphrase)
+      if [ "$#" -ge 2 ] && [ "${2#-}" = "$2" ]; then
+        echo "Error: --reset-passphrase takes no argument (passphrases must never be passed on argv; you will be prompted on /dev/tty)." >&2
+        exit 2
+      fi
+      RESET_PASSPHRASE=1
+      shift 1
+      ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if [ "${RESET_PASSPHRASE}" -eq 1 ] && [ "${SKIP_PASSPHRASE}" -eq 1 ]; then
+  echo "Error: --reset-passphrase cannot be combined with --skip-passphrase" >&2
+  exit 2
+fi
+
+if [ "${RESET_PASSPHRASE}" -eq 1 ]; then
+  if ! [ -t 0 ] || ! [ -r /dev/tty ] || ! [ -w /dev/tty ]; then
+    echo "Error: --reset-passphrase requires an interactive terminal (/dev/tty) and cannot be run non-interactively." >&2
+    exit 2
+  fi
+fi
 
 if [ "${OWNER_NAME_SET}" -eq 1 ]; then
   if [ -z "$(printf "%s" "${OWNER_NAME}" | tr -d '[:space:]')" ]; then
@@ -221,6 +243,122 @@ install_docker() {
   fi
 }
 
+get_env_val() {
+  read_env_file_val "${ENV_FILE}" "$1"
+}
+
+set_env_val() {
+  local key="$1"
+  local val="$2"
+  local quote_single="${3:-0}"
+  python3 - "${ENV_FILE}" "${key}" "${val}" "${quote_single}" <<'PY'
+import os, sys, tempfile
+from pathlib import Path
+
+path = Path(sys.argv[1])
+key, val, q = sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+rendered = f"{key}='{val}'" if q else f"{key}={val}"
+lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+replaced = False
+out = []
+for line in lines:
+    stripped = line.strip()
+    if stripped and not stripped.startswith("#") and "=" in stripped:
+        k = stripped.split("=", 1)[0].strip()
+        if k == key:
+            out.append(rendered)
+            replaced = True
+            continue
+    out.append(line)
+if not replaced:
+    out.append(rendered)
+content = "\n".join(out) + "\n"
+path.parent.mkdir(parents=True, exist_ok=True)
+fd, tmp_name = tempfile.mkstemp(prefix=".env.", suffix=".tmp", dir=str(path.parent))
+tmp_path = Path(tmp_name)
+try:
+    os.chmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, path)
+    os.chmod(path, 0o600)
+except Exception:
+    tmp_path.unlink(missing_ok=True)
+    raise
+PY
+}
+
+build_compose_args() {
+  COMPOSE_ARGS=(--env-file "${ENV_FILE}" -f "${ZOS_DIR}/deploy/docker-compose.yml")
+  local img_core="${ZOS_IMAGE_CORE:-$(get_env_val ZOS_IMAGE_CORE)}"
+  if [ -n "${img_core}" ] && [ -f "${ZOS_DIR}/deploy/docker-compose.images.yml" ]; then
+    COMPOSE_ARGS+=(-f "${ZOS_DIR}/deploy/docker-compose.images.yml")
+  fi
+  if [ "${EDGE}" = "caddy" ]; then
+    COMPOSE_ARGS+=(-f "${ZOS_DIR}/deploy/docker-compose.caddy.yml")
+  elif [ "${EDGE}" = "exe" ]; then
+    COMPOSE_ARGS+=(-f "${ZOS_DIR}/deploy/docker-compose.filter.yml" -f "${ZOS_DIR}/deploy/docker-compose.exe.yml")
+  elif [ "${EDGE}" = "cloudflared" ]; then
+    if [ -n "$(get_env_val CLOUDFLARED_TOKEN)" ]; then
+      COMPOSE_ARGS+=(-f "${ZOS_DIR}/deploy/docker-compose.filter.yml" -f "${ZOS_DIR}/deploy/docker-compose.cloudflared.yml")
+    fi
+  fi
+}
+
+hash_passphrase_in_zos() {
+  if docker compose "${COMPOSE_ARGS[@]}" exec -T zos true </dev/null >/dev/null 2>&1; then
+    docker compose "${COMPOSE_ARGS[@]}" exec -T zos \
+      uv run --no-sync python -c "import sys; from argon2 import PasswordHasher; print(PasswordHasher().hash(sys.stdin.read()))"
+  else
+    docker compose "${COMPOSE_ARGS[@]}" run --rm -T --no-deps zos \
+      uv run --no-sync python -c "import sys; from argon2 import PasswordHasher; print(PasswordHasher().hash(sys.stdin.read()))"
+  fi
+}
+
+if [ "${RESET_PASSPHRASE}" -eq 1 ]; then
+  if [ ! -f "${ZOS_DIR}/deploy/docker-compose.yml" ] || [ ! -f "${ENV_FILE}" ]; then
+    echo "Error: ZOS is not installed in ${ZOS_DIR}; run install.sh without --reset-passphrase first." >&2
+    exit 1
+  fi
+  cd "${ZOS_DIR}"
+  build_compose_args
+  echo ""
+  echo "=== Reset Owner Passphrase ==="
+  echo "This updates ZOS_OWNER_PASSWORD_HASH in ${ENV_FILE} and invalidates all active /admin sessions."
+  while true; do
+    printf "New owner passphrase: " > /dev/tty
+    IFS= read -r -s PASS1 < /dev/tty
+    printf "\nConfirm new passphrase: " > /dev/tty
+    IFS= read -r -s PASS2 < /dev/tty
+    printf "\n" > /dev/tty
+    if [ -z "${PASS1}" ]; then
+      echo "Passphrase cannot be empty." >&2
+      continue
+    fi
+    if [ "${PASS1}" != "${PASS2}" ]; then
+      echo "Passphrases did not match. Try again." >&2
+      continue
+    fi
+    break
+  done
+  HASH="$(printf "%s" "${PASS1}" | hash_passphrase_in_zos)"
+  unset PASS1 PASS2
+  set_env_val "ZOS_OWNER_PASSWORD_HASH" "${HASH}" 1
+  unset HASH
+  docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate zos </dev/null
+  for _ in $(seq 1 30); do
+    if curl -sf "http://127.0.0.1:$(get_env_val ZOS_PORT)/healthz" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+  echo "[reset-passphrase] Owner passphrase updated in ${ENV_FILE} and ZOS recreated. Existing /admin sessions have been invalidated."
+  exit 0
+fi
+
 install_docker
 
 # ── 2. Fetch or update ZOS source code ─────────────────────────────────────
@@ -300,40 +438,6 @@ cd "${ZOS_DIR}"
 ENV_FILE="${ZOS_DIR}/.env"
 touch "${ENV_FILE}"
 chmod 600 "${ENV_FILE}"
-
-get_env_val() {
-  read_env_file_val "${ENV_FILE}" "$1"
-}
-
-set_env_val() {
-  local key="$1"
-  local val="$2"
-  local quote_single="${3:-0}"
-  python3 - "${ENV_FILE}" "${key}" "${val}" "${quote_single}" <<'PY'
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-key, val, q = sys.argv[2], sys.argv[3], sys.argv[4] == "1"
-rendered = f"{key}='{val}'" if q else f"{key}={val}"
-lines = path.read_text(encoding="utf-8").splitlines()
-replaced = False
-out = []
-for line in lines:
-    stripped = line.strip()
-    if stripped and not stripped.startswith("#") and "=" in stripped:
-        k = stripped.split("=", 1)[0].strip()
-        if k == key:
-            out.append(rendered)
-            replaced = True
-            continue
-    out.append(line)
-if not replaced:
-    out.append(rendered)
-path.write_text("\n".join(out) + "\n", encoding="utf-8")
-PY
-  chmod 600 "${ENV_FILE}"
-}
 
 gen_b64_key() {
   python3 -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"

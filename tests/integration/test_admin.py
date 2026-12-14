@@ -363,3 +363,66 @@ async def test_admin_pages_mutations_audit_privacy_pagination_and_cli_parity(db_
             ]
         assert web_pol == [("allow", "set"), ("cleared", "cleared")]
         assert cli_pol == [("deny", "set"), ("cleared", "cleared")]
+
+
+async def test_admin_passphrase_reset_invalidates_existing_sessions(db_pool) -> None:
+    """Resetting ZOS_OWNER_PASSWORD_HASH immediately invalidates active /admin session cookies."""
+    await init_principal_and_space(db_pool, principal_slug="owner")
+    secret_key = generate_secret_key()
+    pw_old = "old-owner-passphrase-1"
+    pw_new = "new-owner-passphrase-2"
+    hash_old = PasswordHasher().hash(pw_old)
+    hash_new = PasswordHasher().hash(pw_new)
+
+    cfg_before = Settings(
+        database_url=get_test_database_url(),
+        zos_base_url="http://localhost:8787",
+        zos_secret_key=secret_key,
+        zos_owner_password_hash=hash_old,
+    )
+    app_before = create_app(cfg_before, run_migrations_on_startup=False)
+    async with (
+        app_before.router.lifespan_context(app_before),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app_before),
+            base_url="http://localhost:8787",
+            follow_redirects=False,
+        ) as client,
+    ):
+        r_login = await client.post("/admin/login", data={"passphrase": pw_old})
+        assert r_login.status_code == 303
+        old_cookie = client.cookies.get(ADMIN_SESSION_COOKIE)
+        assert old_cookie
+        assert (await client.get("/admin")).status_code == 200
+
+    # Recreate ZOS with the same ZOS_SECRET_KEY but a rotated ZOS_OWNER_PASSWORD_HASH
+    cfg_after = Settings(
+        database_url=get_test_database_url(),
+        zos_base_url="http://localhost:8787",
+        zos_secret_key=secret_key,
+        zos_owner_password_hash=hash_new,
+    )
+    app_after = create_app(cfg_after, run_migrations_on_startup=False)
+    async with (
+        app_after.router.lifespan_context(app_after),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app_after),
+            base_url="http://localhost:8787",
+            follow_redirects=False,
+        ) as client,
+    ):
+        # Old cookie must be rejected even though ZOS_SECRET_KEY is unchanged
+        r_stale = await client.get(
+            "/admin", headers={"Cookie": f"{ADMIN_SESSION_COOKIE}={old_cookie}"}
+        )
+        assert r_stale.status_code == 303
+        assert r_stale.headers["location"] == "/admin/login"
+
+        # Old passphrase no longer works
+        r_old_pw = await client.post("/admin/login", data={"passphrase": pw_old})
+        assert r_old_pw.status_code == 401
+
+        # New passphrase succeeds and issues a valid session
+        r_new_pw = await client.post("/admin/login", data={"passphrase": pw_new})
+        assert r_new_pw.status_code == 303
+        assert (await client.get("/admin")).status_code == 200

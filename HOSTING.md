@@ -121,6 +121,11 @@ SSH into the server and run `deploy/install.sh` pinned to the release tag (`v3.4
      docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
        uv run --no-sync zos owner rename "Your Name"
      ```
+   - **👤 Resetting or rotating your owner passphrase later:** SSH into the server yourself and run:
+     ```bash
+     sudo bash /opt/zos/deploy/install.sh --reset-passphrase
+     ```
+     *(Or run `uv run zos owner set-passphrase --env-file /opt/zos/.env` interactively on a TTY and recreate `zos`.)* Both commands require an interactive terminal (`/dev/tty`), never accept a passphrase on argv, prompt twice with hidden input, write the new Argon2id hash atomically to `/opt/zos/.env` (`0600`), and **immediately invalidate all existing `/admin` sessions** once `zos` restarts. Never run this through an agent.
 2. **exe.dev only — make the HTTPS proxy public** (run from your **local machine**, not on the VM; replace `my-zos` if you chose a different VM name):
    ```bash
    ssh exe.dev share set-public my-zos

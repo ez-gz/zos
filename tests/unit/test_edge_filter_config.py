@@ -166,6 +166,35 @@ def test_install_script_syntax_and_exe_edge_persistence(tmp_path: Path) -> None:
     update_block_end = full_script.index("\nfi\n", update_block_start)
     assert 'docker compose "${COMPOSE_ARGS[@]}" restart zos' in full_script[update_block_start:update_block_end]
 
+    # --reset-passphrase must reject an argv value, --skip-passphrase, and non-TTY invocation
+    rp_argv = subprocess.run(
+        ["bash", "-c", snippet, "--", "--dir", str(tmp_path / "rp1"), "--reset-passphrase", "leaked"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rp_argv.returncode == 2
+    assert "takes no argument" in rp_argv.stderr
+
+    rp_skip = subprocess.run(
+        ["bash", "-c", snippet, "--", "--dir", str(tmp_path / "rp2"), "--reset-passphrase", "--skip-passphrase"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rp_skip.returncode == 2
+    assert "cannot be combined" in rp_skip.stderr
+
+    rp_notty = subprocess.run(
+        ["bash", "-c", snippet, "--", "--dir", str(tmp_path / "rp3"), "--reset-passphrase"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rp_notty.returncode == 2
+    assert "interactive terminal" in rp_notty.stderr
+
 
 def test_install_script_validates_every_zos_image_var() -> None:
     """Every ZOS_IMAGE_* env var pinned by install.sh has a validate_digest_image check."""
