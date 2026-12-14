@@ -75,7 +75,7 @@ Mobile-friendly file manager with breadcrumbs (folders listed first), usage vs q
 ## Local development
 
 ```bash
-cd zos/modules/files
+cd modules/files
 uv sync --frozen
 uv run ruff check
 uv run pytest

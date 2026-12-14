@@ -115,10 +115,9 @@ def test_install_script_syntax_and_exe_edge_persistence(tmp_path: Path) -> None:
 
     def _resolve(env_text: str | None, args: list[str]) -> dict[str, str]:
         d = tmp_path / f"case_{abs(hash((env_text, tuple(args))))}"
-        zos_dir = d / "zos"
-        zos_dir.mkdir(parents=True, exist_ok=True)
+        d.mkdir(parents=True, exist_ok=True)
         if env_text is not None:
-            (zos_dir / ".env").write_text(env_text, encoding="utf-8")
+            (d / ".env").write_text(env_text, encoding="utf-8")
         out = subprocess.check_output(
             ["bash", "-c", harness, "--", "--dir", str(d), *args],
             text=True,
@@ -126,23 +125,23 @@ def test_install_script_syntax_and_exe_edge_persistence(tmp_path: Path) -> None:
         return dict(part.split("=", 1) for part in out.split("|"))
 
     # Fresh --edge exe with tag
-    r1 = _resolve(None, ["--edge", "exe", "--ref", "zos-v3.1.1"])
-    assert r1 == {"EDGE": "exe", "DOMAIN": "", "REF": "zos-v3.1.1", "SOURCE": ""}
+    r1 = _resolve(None, ["--edge", "exe", "--ref", "v3.4.0"])
+    assert r1 == {"EDGE": "exe", "DOMAIN": "", "REF": "v3.4.0", "SOURCE": ""}
 
     # Re-run Step 3 without flags preserves exe edge and tag (never moves to main)
-    r2 = _resolve("ZOS_INSTALL_EDGE=exe\nZOS_INSTALL_DOMAIN=\nZOS_INSTALL_REF=zos-v3.1.1\n", [])
-    assert r2 == {"EDGE": "exe", "DOMAIN": "", "REF": "zos-v3.1.1", "SOURCE": ""}
+    r2 = _resolve("ZOS_INSTALL_EDGE=exe\nZOS_INSTALL_DOMAIN=\nZOS_INSTALL_REF=v3.4.0\n", [])
+    assert r2 == {"EDGE": "exe", "DOMAIN": "", "REF": "v3.4.0", "SOURCE": ""}
 
     # Custom domain with --edge exe persists across re-run
-    r3 = _resolve("ZOS_INSTALL_EDGE=exe\nZOS_INSTALL_DOMAIN=zos.custom.dev\nZOS_INSTALL_REF=zos-v3.1.1\n", [])
-    assert r3 == {"EDGE": "exe", "DOMAIN": "zos.custom.dev", "REF": "zos-v3.1.1", "SOURCE": ""}
+    r3 = _resolve("ZOS_INSTALL_EDGE=exe\nZOS_INSTALL_DOMAIN=zos.custom.dev\nZOS_INSTALL_REF=v3.4.0\n", [])
+    assert r3 == {"EDGE": "exe", "DOMAIN": "zos.custom.dev", "REF": "v3.4.0", "SOURCE": ""}
 
     # Switching caddy -> exe without --domain clears prior caddy domain
     r4 = _resolve(
-        "ZOS_INSTALL_EDGE=caddy\nZOS_INSTALL_DOMAIN=old.example.com\nZOS_INSTALL_REF=zos-v3.1.1\n",
+        "ZOS_INSTALL_EDGE=caddy\nZOS_INSTALL_DOMAIN=old.example.com\nZOS_INSTALL_REF=v3.4.0\n",
         ["--edge", "exe"],
     )
-    assert r4 == {"EDGE": "exe", "DOMAIN": "", "REF": "zos-v3.1.1", "SOURCE": ""}
+    assert r4 == {"EDGE": "exe", "DOMAIN": "", "REF": "v3.4.0", "SOURCE": ""}
 
     # --owner-name flag parses non-empty display name and rejects blank values
     owner_harness = snippet + '\necho "OWNER_NAME=$OWNER_NAME|OWNER_NAME_SET=$OWNER_NAME_SET"\n'
@@ -183,7 +182,7 @@ def test_install_script_validates_every_zos_image_var() -> None:
     end_idx = next(i for i, line in enumerate(lines) if "install_docker()" in line)
     snippet = "\n".join(["set -euo pipefail", *lines[start_idx:end_idx]])
 
-    good_digest = "ghcr.io/zamborg/zos-apps@sha256:" + ("a" * 64)
+    good_digest = "ghcr.io/ez-gz/zos-apps@sha256:" + ("a" * 64)
     ok = subprocess.run(
         ["bash", "-c", snippet],
         env={"PATH": "/usr/bin:/bin", "ZOS_IMAGE_EXCALIDRAW": good_digest, "ZOS_IMAGE_APPS": good_digest},
@@ -196,7 +195,7 @@ def test_install_script_validates_every_zos_image_var() -> None:
     for var in ("ZOS_IMAGE_EXCALIDRAW", "ZOS_IMAGE_APPS"):
         bad = subprocess.run(
             ["bash", "-c", snippet],
-            env={"PATH": "/usr/bin:/bin", var: "ghcr.io/zamborg/zos-apps:latest"},
+            env={"PATH": "/usr/bin:/bin", var: "ghcr.io/ez-gz/zos-apps:latest"},
             capture_output=True,
             text=True,
             check=False,

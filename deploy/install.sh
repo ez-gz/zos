@@ -110,7 +110,7 @@ PY
 # Reuse persisted install settings from existing .env unless explicitly overridden on CLI
 # so re-runs (Step 3 passphrase, edge switch, --update) never silently move a tag-pinned
 # or --local-source install onto main.
-ZOS_DIR="${INSTALL_DIR}/zos"
+ZOS_DIR="${INSTALL_DIR}"
 ENV_FILE="${ZOS_DIR}/.env"
 if [ -f "${ENV_FILE}" ] && command -v python3 >/dev/null 2>&1; then
   SAVED_EDGE="$(read_env_file_val "${ENV_FILE}" ZOS_INSTALL_EDGE)"
@@ -143,7 +143,7 @@ fi
 
 # Apply defaults for first-time installs (or when no prior value was persisted)
 EDGE="${EDGE:-caddy}"
-REPO_URL="${REPO_URL:-${ZOS_REPO_URL:-https://github.com/zamborg/lowercaseLabs.git}}"
+REPO_URL="${REPO_URL:-${ZOS_REPO_URL:-https://github.com/ez-gz/zos.git}}"
 if [ -z "${LOCAL_SOURCE}" ]; then
   GIT_REF="${GIT_REF:-${ZOS_GIT_REF:-main}}"
 fi
@@ -225,7 +225,7 @@ install_docker
 
 # ── 2. Fetch or update ZOS source code ─────────────────────────────────────
 mkdir -p "${INSTALL_DIR}"
-ZOS_DIR="${INSTALL_DIR}/zos"
+ZOS_DIR="${INSTALL_DIR}"
 
 if [ "${UPDATE_MODE}" -eq 1 ] && [ -f "${ZOS_DIR}/.env" ] && [ -x "${ZOS_DIR}/deploy/backup/backup.sh" ]; then
   echo "[update] Taking pre-update encrypted backup..."
@@ -235,7 +235,9 @@ fi
 if [ -n "${LOCAL_SOURCE}" ]; then
   if [ -d "${LOCAL_SOURCE}" ]; then
     echo "[install] Syncing source from local directory ${LOCAL_SOURCE}..."
-    if [ -d "${LOCAL_SOURCE}/zos" ]; then
+    if [ -f "${LOCAL_SOURCE}/deploy/docker-compose.yml" ]; then
+      SRC_ZOS="${LOCAL_SOURCE}"
+    elif [ -d "${LOCAL_SOURCE}/zos" ]; then
       SRC_ZOS="${LOCAL_SOURCE}/zos"
     else
       SRC_ZOS="${LOCAL_SOURCE}"

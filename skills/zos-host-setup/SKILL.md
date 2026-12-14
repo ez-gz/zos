@@ -21,12 +21,12 @@ Pick `--edge` before running [`deploy/install.sh`](../../deploy/install.sh). Eve
 Run [`deploy/install.sh`](../../deploy/install.sh) pinned to a release tag (`--ref <tag>`). When running as an agent over SSH, **always pass `--skip-passphrase`** so the human sets the owner passphrase directly:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zamborg/lowercaseLabs/<tag>/zos/deploy/install.sh -o /tmp/zos-install.sh
+curl -fsSL https://raw.githubusercontent.com/ez-gz/zos/<tag>/deploy/install.sh -o /tmp/zos-install.sh
 sudo bash /tmp/zos-install.sh --edge exe --ref <tag> --skip-passphrase
 ```
 
 Then hand these **human-only** steps to the owner:
-1. SSH into the host and run `sudo bash /opt/zos/zos/deploy/install.sh` interactively. Because the installer is idempotent and remembers `--edge`/`--domain`/`--ref`, it prompts only for the owner display name (defaulting to the current value; pass `--owner-name "<name>"` to set non-interactively) and missing owner passphrase (twice, hidden), writes the Argon2id hash into `/opt/zos/zos/.env` (or generate one via `zos hash-password` in single quotes), and recreates `zos`.
+1. SSH into the host and run `sudo bash /opt/zos/deploy/install.sh` interactively. Because the installer is idempotent and remembers `--edge`/`--domain`/`--ref`, it prompts only for the owner display name (defaulting to the current value; pass `--owner-name "<name>"` to set non-interactively) and missing owner passphrase (twice, hidden), writes the Argon2id hash into `/opt/zos/.env` (or generate one via `zos hash-password` in single quotes), and recreates `zos`.
 2. On exe.dev, run `ssh exe.dev share set-public my-zos` from their **local machine** so OAuth and MCP clients can reach `https://my-zos.exe.xyz`.
 
 ## 3. Verify health and isolation
@@ -41,7 +41,7 @@ Confirm `"ok": true`, `memory` and `inbox` report `"online": true`, Postgres con
 
 ## 4. Upgrades, modules, and backups
 
-- **Upgrade:** `sudo bash /opt/zos/zos/deploy/install.sh --update --ref <tag>` takes an encrypted backup first, runs `zos migrate`, upgrades installed modules while preserving schemas and manual tier/policy overrides, and recreates containers.
+- **Upgrade:** `sudo bash /opt/zos/deploy/install.sh --update --ref <tag>` takes an encrypted backup first, runs `zos migrate`, upgrades installed modules while preserving schemas and manual tier/policy overrides, and recreates containers.
 - **Modules & owner settings:** Manage from `/admin/modules` or via `docker compose --env-file .env -f deploy/docker-compose.yml exec zos uv run --no-sync ...` (CLI mutations sync live to the running ZOS process via Postgres `LISTEN/NOTIFY`; no restart needed):
   - `zos module list --catalog` / `zos module list`
   - `zos module install <slug>` / `zos module upgrade <slug>`

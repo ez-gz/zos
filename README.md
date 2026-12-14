@@ -2,7 +2,7 @@
 
 **A personal, self-hosted context and MCP routing layer shared by every AI agent you use.**
 
-> **Status: V3** (`zos-v3.3.2`). One owner per deployment, self-hosted on any small Linux server ([HOSTING.md](HOSTING.md)). See [ARCHITECTURE.md](ARCHITECTURE.md) for the one-page system map. It's in daily personal use and is not a hosted product.
+> **Status: V3** (`v3.4.0`). One owner per deployment, self-hosted on any small Linux server ([HOSTING.md](HOSTING.md)). See [ARCHITECTURE.md](ARCHITECTURE.md) for the one-page system map. It's in daily personal use and is not a hosted product.
 
 ## Why ZOS exists
 
@@ -41,7 +41,7 @@ The core holds no domain content. Everything an agent works on reaches it as one
 |---|---|---|---|
 | Connector | someone else | the ZOS core (standard MCP OAuth) | Linear, Atlassian, GitHub |
 | Module | ZOS, in a locked-down container | the module itself, if needed | memory, inbox, tasks, files, excalidraw, apps, gmail, gcal |
-| Device | an MCP server on your hardware that dials in | none (device token) | [`mac-mcp`](../mac-mcp/), `web` browser, any local stdio MCP server |
+| Device | an MCP server on your hardware that dials in | none (device token) | [`mac-mcp`](https://github.com/ez-gz/mac-mcp), `web` browser, any local stdio MCP server |
 
 ## What you get in V3
 
@@ -53,7 +53,7 @@ The core holds no domain content. Everything an agent works on reaches it as one
 - **Files (optional module):** shared POSIX-like filesystem (`files_list/tree/stat/read/write/mkdir/move/copy/delete`, real folders, atomic folder ops, and `skills/<name>/SKILL.md` sync across machines) stored in Postgres with a mobile-friendly file manager at `/admin/m/files/`. See [modules/files/README.md](modules/files/README.md).
 - **Apps (optional module):** sandboxed personal web apps published by agents (`apps_write`, `apps_list`, `apps_get`, `apps_delete`) with an injected `window.zos.db` document store shared with `apps_data_*` tools and hosted behind owner auth at `/admin/m/apps/`. See [modules/apps/README.md](modules/apps/README.md).
 - **Routed remote MCP servers + connector catalog:** connect any Streamable-HTTP remote MCP server (`none`, `bearer`, or `oauth` auth), or install one of 20 verified connector manifests. See [catalog/README.md](catalog/README.md).
-- **Devices (optional):** turn any local stdio MCP server on your Mac or workstation into a ZOS device via `zos-device` — works with standalone [`mac-mcp`](../mac-mcp/) (`lowercaseLabs/mac-mcp`, for Contacts, Messages, and persistent tmux shell) and the isolated `web` Playwright browser device. See [DEVICES.md](DEVICES.md).
+- **Devices (optional):** turn any local stdio MCP server on your Mac or workstation into a ZOS device via `zos-device` — works with standalone [`mac-mcp`](https://github.com/ez-gz/mac-mcp) (for Contacts, Messages, and persistent tmux shell) and the isolated `web` Playwright browser device. See [DEVICES.md](DEVICES.md).
 - **Agent Skills ([`skills/`](skills/README.md)):** client-side Agent Skills for Claude Code and Codex covering host setup, client onboarding, adding devices, approvals/policy, building apps, and ZOS development.
 - **Two-layer policy:** visibility (which tools a client sees) plus a per-call allowance chain (allow, escalate to you, or deny).
 - **Async approvals for phones and web clients:** Clients that support MCP elicitation prompt inline; clients that don't (like mobile Claude or ChatGPT) hold approval-gated calls briefly or return a clickable `/admin/approvals/<id>` link so you can inspect the exact arguments on your phone, tap **Approve**, and let the agent retry once.
@@ -68,7 +68,7 @@ The steps below are for running from a local checkout (development).
 
 ### 1. Start ZOS and Postgres
 
-Requires Docker (e.g. OrbStack or Docker Desktop) and `uv` (`brew install uv`). From the `zos/` directory:
+Requires Docker (e.g. OrbStack or Docker Desktop) and `uv` (`brew install uv`). From the repo root:
 
 ```bash
 cp .env.example .env
@@ -121,7 +121,7 @@ For public HTTPS hosting (`--edge exe`, `caddy`, or `cloudflared`), follow [HOST
 
 - **Modules (`memory`, `inbox`, `tasks`, `files`, `excalidraw`, `apps`, `gmail`, `gcal`):** open `/admin/modules` and click **Install**, or run `zos module install <slug>`. For Gmail and Calendar, see the Google appendix in [HOSTING.md](HOSTING.md). After installing, click **Connect** on `/admin/m/gmail/` and `/admin/m/gcal/`.
 - **Remote MCP connectors:** open `/admin/upstreams` and click **Install** on any connector, or run `zos catalog list`.
-- **Devices (`zos-device` + `mac-mcp`):** add a device on `/admin/modules` ("Runs on your machine") and run `../mac-mcp/install.sh --zos` on macOS (or `./deploy/launchd/install-web.sh` for the `web` browser device). See [DEVICES.md](DEVICES.md).
+- **Devices (`zos-device` + `mac-mcp`):** add a device on `/admin/modules` ("Runs on your machine") and run `./install.sh --zos` from [`ez-gz/mac-mcp`](https://github.com/ez-gz/mac-mcp) on macOS (or `./deploy/launchd/install-web.sh` for the `web` browser device). See [DEVICES.md](DEVICES.md).
 
 New tools appear in clients after they refresh or reconnect their ZOS connector.
 
@@ -155,5 +155,6 @@ A ZOS module is a standalone MCP server (in any language) with a manifest in `ca
 - [DECISIONS.md](DECISIONS.md) — Append-only architectural decision log
 - [DEVICES.md](DEVICES.md) — Bridging local stdio MCP servers (`mac-mcp`, `web`, or any custom server)
 - [skills/README.md](skills/README.md) — Agent Skills for setting up, operating, and developing on ZOS
-- [../mac-mcp/README.md](../mac-mcp/README.md) — Standalone Mac MCP server setup and tools
+- [ez-gz/mac-mcp](https://github.com/ez-gz/mac-mcp) — Standalone Mac MCP server setup and tools
+- [ez-gz/daemons](https://github.com/ez-gz/daemons) — Optional macOS menu bar app for managing local services and LaunchAgents
 - [catalog/README.md](catalog/README.md) — Remote MCP connector catalog and manifest format

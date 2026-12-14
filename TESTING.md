@@ -108,7 +108,7 @@ Pass `Authorization: Bearer <token>` to `/mcp`.
 
 ## 5. Mac Device (`mac-mcp` — Contacts, Messages, Local Tmux Shell)
 
-The Mac MCP server lives in the standalone sibling package [`../mac-mcp/`](../mac-mcp/). See [DEVICES.md](DEVICES.md) and [`../mac-mcp/README.md`](../mac-mcp/README.md) for full details. Quick steps:
+The Mac MCP server lives in the standalone repository [`ez-gz/mac-mcp`](https://github.com/ez-gz/mac-mcp). See [DEVICES.md](DEVICES.md) and [`ez-gz/mac-mcp`](https://github.com/ez-gz/mac-mcp) for full details. Quick steps:
 
 1. **Add device slug `mac` on ZOS** (from `/admin/modules` → **Runs on your machine**, or CLI):
    ```bash
@@ -117,12 +117,13 @@ The Mac MCP server lives in the standalone sibling package [`../mac-mcp/`](../ma
    ```
 2. **Install `mac-mcp` + `zos-device` with a dedicated Python 3.12 interpreter:**
    ```bash
-   cd ../mac-mcp
+   git clone --depth 1 --branch v0.4.0 https://github.com/ez-gz/mac-mcp.git
+   cd mac-mcp
    ./install.sh --zos
    ```
    This copies uv's CPython 3.12 directory into `~/.mac-mcp/python/`, installs both `mac-mcp` and `zos-device` into `~/.mac-mcp/venv`, creates `~/.mac-mcp/zos-device.toml` (`chmod 600`), and installs `~/Library/LaunchAgents/dev.lowercaselabs.mac-mcp.plist` (tmux is started lazily by `shell_run` using the resolved `tmux` binary).
 3. **Edit `~/.mac-mcp/zos-device.toml`** and set `url` and `token`.
-4. **Grant Full Disk Access** (for `mac_messages_*` / `mac_contacts_*` reads) to `~/.mac-mcp/python/bin/python3.12`, and import `../mac-mcp/shortcuts/Mac MCP Send Message.shortcut` for 1:1 `mac_messages_send` (group sends require Automation → Messages).
+4. **Grant Full Disk Access** (for `mac_messages_*` / `mac_contacts_*` reads) to `~/.mac-mcp/python/bin/python3.12`, and import `shortcuts/Mac MCP Send Message.shortcut` from the `mac-mcp` checkout for 1:1 `mac_messages_send` (group sends require Automation → Messages).
 5. **Start the LaunchAgent:**
    ```bash
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.lowercaselabs.mac-mcp.plist || true
@@ -290,7 +291,7 @@ Verified end-to-end portability runbook (non-superuser Postgres role + encrypted
    ```
 
 5. **Bring up installed container modules on the new host:**
-   - For each installed module in `modules` (e.g. `inbox`), point its manifest in `catalog/modules/<slug>.toml` at a digest-pinned registry image (`image = "ghcr.io/zamborg/zos-<slug>@sha256:<64-hex>"`, or local `build = "modules/<slug>"`), then run **Upgrade** from `/admin/modules` or via CLI (changes sync live to ZOS without restarting):
+   - For each installed module in `modules` (e.g. `inbox`), point its manifest in `catalog/modules/<slug>.toml` at a digest-pinned registry image (`image = "ghcr.io/ez-gz/zos-<slug>@sha256:<64-hex>"`, or local `build = "modules/<slug>"`), then run **Upgrade** from `/admin/modules` or via CLI (changes sync live to ZOS without restarting):
      ```bash
      docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
        uv run --no-sync zos module upgrade inbox
@@ -314,14 +315,13 @@ docker run -d --name zos-pg-test \
   -p 127.0.0.1:55432:5432 postgres:17
 ```
 
-Run checks from `zos/`:
+Run checks from the repo root:
 
 ```bash
 uv run ruff check
 uv run pytest
 (cd device && uv run ruff check && uv run pytest)
 (cd devices/web && uv run ruff check && uv run pytest)
-(cd ../mac-mcp && uv run ruff check && uv run pytest)
 (cd modules/inbox && uv run ruff check && uv run pytest)
 (cd modules/memory && uv run ruff check && uv run pytest)
 (cd modules/google && uv run ruff check && uv run pytest)

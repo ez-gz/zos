@@ -1,4 +1,4 @@
-"""Validation tests for client-side ZOS Agent Skills (`zos/skills/`)."""
+"""Validation tests for client-side ZOS Agent Skills (`skills/`)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import yaml
 from zos.cli import app as zos_cli_app
 
 ZOS_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = ZOS_ROOT.parent
+REPO_ROOT = ZOS_ROOT
 SKILLS_DIR = ZOS_ROOT / "skills"
 APPS_SRC = ZOS_ROOT / "modules" / "apps" / "src"
 
@@ -54,9 +54,6 @@ ZOS_TOP_LEVEL_DOCS = {
 
 # Repo-relative path prefixes that must exist on disk when mentioned in backticks.
 REPO_PATH_PREFIXES = (
-    "zos/",
-    "mac-mcp/",
-    "daemons/",
     ".github/",
     "deploy/",
     "catalog/",
@@ -68,7 +65,6 @@ REPO_PATH_PREFIXES = (
     "devices/",
     "zos_module_sdk/",
     "references/",
-    "../",
 )
 
 SECRET_OR_PERSONAL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [

@@ -21,10 +21,10 @@ No installer script — copy the skill directories into your client's skills fol
 
 ```bash
 mkdir -p ~/.claude/skills
-cp -r zos/skills/zos-* ~/.claude/skills/
+cp -r skills/zos-* ~/.claude/skills/
 ```
 
-*(If you run `cp -r zos/skills/* ~/.claude/skills/`, remove `~/.claude/skills/README.md` afterward.)*
+*(If you run `cp -r skills/* ~/.claude/skills/`, remove `~/.claude/skills/README.md` afterward.)*
 
 ### Codex
 
@@ -32,7 +32,7 @@ Codex discovers user-level Agent Skills from `~/.agents/skills/` (and also check
 
 ```bash
 mkdir -p ~/.agents/skills
-cp -r zos/skills/zos-* ~/.agents/skills/
+cp -r skills/zos-* ~/.agents/skills/
 ```
 
 ### Syncing across machines with ZOS Files

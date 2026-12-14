@@ -26,8 +26,8 @@ Prerequisites: `uv` (`brew install uv`) and Node.js `>= 20` (Homebrew or `nvm`).
    - *(Or on the ZOS host: `zos device add web`.)*
 2. **Run the installer wrapper on your Mac** (provisions `~/.zos-web/` and delegates LaunchAgent creation to `zos-device install web`):
    ```bash
-   git clone --depth 1 --branch zos-v3.3.2 https://github.com/zamborg/lowercaseLabs.git
-   cd lowercaseLabs/zos
+   git clone --depth 1 --branch v3.4.0 https://github.com/ez-gz/zos.git
+   cd zos
    ./deploy/launchd/install-web.sh
    ```
    *(Pass `--node /path/to/node` for a specific Node.js binary, `--headless` to start headless, or `--force` to replace an already-loaded `web` agent. Or invoke `zos-device install web --config ~/.zos-web/config.toml --working-dir ~/.zos-web/output --env "PLAYWRIGHT_BROWSERS_PATH=$HOME/.zos-web/browsers" -- npx -y @playwright/mcp@0.0.86 --browser chromium --user-data-dir "$HOME/.zos-web/profile" --output-dir "$HOME/.zos-web/output" --no-webmcp --ignore-roots --config "$HOME/.zos-web/playwright-mcp.json"` directly — never pass secrets in `--env`.)*
@@ -122,7 +122,7 @@ ZOS derives device tool tiers directly from upstream MCP `ToolAnnotations` (`rea
 ## Running tests
 
 ```bash
-cd zos/devices/web
+cd devices/web
 uv sync --frozen
 uv run ruff check
 uv run pytest

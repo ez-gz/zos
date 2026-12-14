@@ -34,16 +34,16 @@ Register slug `clock`, run `zos-device install clock -- uvx mcp-server-time`, le
 
 See [`devices/web/README.md`](../../devices/web/README.md) and [`DEVICES.md`](../../DEVICES.md) § 6:
 1. Prerequisites: `uv` and Node.js ≥ 20. Register slug `web` in ZOS.
-2. From `zos/`, run `./deploy/launchd/install-web.sh` (a thin wrapper around `zos-device install web` that pins `@playwright/mcp@0.0.86`, bundled Chromium in `~/.zos-web/browsers`, `~/.zos-web/profile`, and `--no-webmcp --ignore-roots`).
+2. From the repo root, run `./deploy/launchd/install-web.sh` (a thin wrapper around `zos-device install web` that pins `@playwright/mcp@0.0.86`, bundled Chromium in `~/.zos-web/browsers`, `~/.zos-web/profile`, and `--no-webmcp --ignore-roots`).
 3. **Human steps:** fill `~/.zos-web/config.toml` and bootstrap `dev.lowercaselabs.zos-device.web` (legacy `com.zos.web` keeps working unchanged). Keep all 18 interaction tools at `external`.
 
 ### Mac device (`mac` via `mac-mcp` — documented exception)
 
-`mac-mcp` uses its own `./install.sh --zos` because reading Messages/Contacts requires a dedicated single-interpreter venv (`~/.mac-mcp/python/bin/python3.12`) for macOS Full Disk Access. See [`mac-mcp/README.md`](../../../mac-mcp/README.md) and [`DEVICES.md`](../../DEVICES.md) § 5 (`brew install uv tmux`, slug `mac`, `dev.lowercaselabs.mac-mcp`, `Mac MCP Send Message.shortcut`).
+`mac-mcp` uses its own `./install.sh --zos` because reading Messages/Contacts requires a dedicated single-interpreter venv (`~/.mac-mcp/python/bin/python3.12`) for macOS Full Disk Access. See [`ez-gz/mac-mcp`](https://github.com/ez-gz/mac-mcp) and [`DEVICES.md`](../../DEVICES.md) § 5 (`brew install uv tmux`, slug `mac`, `dev.lowercaselabs.mac-mcp`, `Mac MCP Send Message.shortcut`).
 
 ### Optional: adopt in the Daemons menu bar app
 
-In [`daemons/README.md`](../../../daemons/README.md), create `~/.daemons/<slug>.json` pointing at any `zos-device` LaunchAgent without touching its plist:
+In [`ez-gz/daemons`](https://github.com/ez-gz/daemons), create `~/.daemons/<slug>.json` pointing at any `zos-device` LaunchAgent without touching its plist:
 
 ```json
 {"name": "Clock Device", "launchdLabel": "dev.lowercaselabs.zos-device.clock"}

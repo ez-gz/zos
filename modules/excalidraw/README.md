@@ -28,7 +28,7 @@ Shapes support `rectangle`, `ellipse` and `diamond`. Supply an explicit ID to re
 
 Update with `id`, the last observed `if_version`, and either `elements` or a `patch`. For example, `{"add":[{"type":"text","text":"Review","x":40,"y":200}],"remove":["call"]}` removes the arrow and its bound label, then adds a note. On a conflict the tool returns an error with `current_version` and `summary`. Read the drawing again before applying your changes.
 
-Each row in the module's Postgres schema stores a title and a native scene of up to 5 MiB of UTF-8 JSON including embedded images. The owner UI and MCP server use the same version check. The Docker build packages the React editor, fonts and browser assets. Network egress is disabled. The release image is `ghcr.io/zamborg/zos-excalidraw`. Hosted installers accept its digest via `ZOS_IMAGE_EXCALIDRAW`.
+Each row in the module's Postgres schema stores a title and a native scene of up to 5 MiB of UTF-8 JSON including embedded images. The owner UI and MCP server use the same version check. The Docker build packages the React editor, fonts and browser assets. Network egress is disabled. The release image is `ghcr.io/ez-gz/zos-excalidraw`. Hosted installers accept its digest via `ZOS_IMAGE_EXCALIDRAW`.
 
 ## Development checks
 

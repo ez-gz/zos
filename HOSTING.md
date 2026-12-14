@@ -50,54 +50,54 @@ Choose **Route A** (fastest, no domain needed) or **Route B** (bring your own do
 
 ## Step 2 — Run the Installer (Agent or Human)
 
-SSH into the server and run `deploy/install.sh` pinned to the release tag (`zos-v3.3.2`). Choose the command matching your edge mode (all variants install into `/opt/zos` by default):
+SSH into the server and run `deploy/install.sh` pinned to the release tag (`v3.4.0`). Choose the command matching your edge mode (all variants install into `/opt/zos` by default):
 
 - **`--edge exe` *(recommended no-domain path — run on the exe.dev VM from any directory)*:**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/zamborg/lowercaseLabs/zos-v3.3.2/zos/deploy/install.sh -o /tmp/zos-install.sh
+  curl -fsSL https://raw.githubusercontent.com/ez-gz/zos/v3.4.0/deploy/install.sh -o /tmp/zos-install.sh
   sudo bash /tmp/zos-install.sh \
     --edge exe \
-    --ref zos-v3.3.2
+    --ref v3.4.0
   ```
   *(Sets `ZOS_BASE_URL=https://$(hostname).exe.xyz` automatically. If you configured a custom domain via `ssh exe.dev domain add`, pass `--domain zos.<your-domain>`.)*
 - **`--edge caddy` *(bring-your-own-domain VPS — automatic Let's Encrypt HTTPS; run from any directory)*:**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/zamborg/lowercaseLabs/zos-v3.3.2/zos/deploy/install.sh -o /tmp/zos-install.sh
+  curl -fsSL https://raw.githubusercontent.com/ez-gz/zos/v3.4.0/deploy/install.sh -o /tmp/zos-install.sh
   sudo bash /tmp/zos-install.sh \
     --domain zos.<your-domain> \
     --edge caddy \
-    --ref zos-v3.3.2
+    --ref v3.4.0
   ```
 - **`--edge cloudflared` *(outbound Cloudflare Tunnel; run from any directory)*:**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/zamborg/lowercaseLabs/zos-v3.3.2/zos/deploy/install.sh -o /tmp/zos-install.sh
+  curl -fsSL https://raw.githubusercontent.com/ez-gz/zos/v3.4.0/deploy/install.sh -o /tmp/zos-install.sh
   sudo bash /tmp/zos-install.sh \
     --domain zos.<your-domain> \
     --edge cloudflared \
-    --ref zos-v3.3.2
+    --ref v3.4.0
   ```
 - **`--edge none` *(local `127.0.0.1:8787` only — rehearsals or SSH-tunneled access)*:**
   From GitHub (run from any directory):
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/zamborg/lowercaseLabs/zos-v3.3.2/zos/deploy/install.sh -o /tmp/zos-install.sh
+  curl -fsSL https://raw.githubusercontent.com/ez-gz/zos/v3.4.0/deploy/install.sh -o /tmp/zos-install.sh
   sudo bash /tmp/zos-install.sh \
     --edge none \
-    --ref zos-v3.3.2
+    --ref v3.4.0
   ```
-  Or from a local checkout on the host (run from the `zos/` directory of the repo):
+  Or from a local checkout on the host (run from the repo root):
   ```bash
-  cd /path/to/lowercaseLabs/zos
+  cd /path/to/zos
   sudo bash deploy/install.sh --edge none --local-source .
   ```
 
-*(To track the latest development branch instead of a release tag, use `main` in the URL and `--ref main`. First-run install choices — `ZOS_INSTALL_REF`, `ZOS_INSTALL_SOURCE`, `ZOS_INSTALL_EDGE`, and `ZOS_INSTALL_DOMAIN` — are saved in `/opt/zos/zos/.env` and reused automatically on re-runs unless overridden.)*
+*(To track the latest development branch instead of a release tag, use `main` in the URL and `--ref main`. First-run install choices — `ZOS_INSTALL_REF`, `ZOS_INSTALL_SOURCE`, `ZOS_INSTALL_EDGE`, and `ZOS_INSTALL_DOMAIN` — are saved in `/opt/zos/.env` and reused automatically on re-runs unless overridden.)*
 
 ### What `install.sh` does (idempotent)
 
 1. Ensures Docker Engine and the Docker Compose plugin are installed on Ubuntu 24.04 (reuses preinstalled Docker on exe.dev).
-2. Clones `https://github.com/zamborg/lowercaseLabs.git` into `/opt/zos` at `--ref` (or copies from `--local-source <path>` for offline/rehearsal installs).
-   - **Prebuilt digest-pinned images (optional):** Set `ZOS_IMAGE_CORE` (e.g. `ghcr.io/zamborg/zos@sha256:<64-hex>`) and optionally per-module `ZOS_IMAGE_<SLUG>` (`MEMORY`, `INBOX`, `GMAIL`, `GCAL`, `TASKS`, `FILES`, `EXCALIDRAW`, `APPS`, `ghcr.io/zamborg/zos-<slug>@sha256:<64-hex>`) before running `install.sh` to pull published GHCR images by digest instead of building from source.
-3. Generates strong random secrets (`POSTGRES_PASSWORD`, `ZOS_DB_PASSWORD`, `ZOS_SECRET_KEY`, `ZOS_BACKUP_KEY`) into `/opt/zos/zos/.env` (`chmod 600`) without ever printing them.
+2. Clones `https://github.com/ez-gz/zos.git` into `/opt/zos` at `--ref` (or copies from `--local-source <path>` for offline/rehearsal installs).
+   - **Prebuilt digest-pinned images (optional):** Set `ZOS_IMAGE_CORE` (e.g. `ghcr.io/ez-gz/zos@sha256:<64-hex>`) and optionally per-module `ZOS_IMAGE_<SLUG>` (`MEMORY`, `INBOX`, `GMAIL`, `GCAL`, `TASKS`, `FILES`, `EXCALIDRAW`, `APPS`, `ghcr.io/ez-gz/zos-<slug>@sha256:<64-hex>`) before running `install.sh` to pull published GHCR images by digest instead of building from source.
+3. Generates strong random secrets (`POSTGRES_PASSWORD`, `ZOS_DB_PASSWORD`, `ZOS_SECRET_KEY`, `ZOS_BACKUP_KEY`) into `/opt/zos/.env` (`chmod 600`) without ever printing them.
 4. Starts Postgres 17, provisions the restricted non-superuser `zos_app` role (`CREATEROLE`, `NOSUPERUSER`) and shared `extensions` schema (`pg_trgm`), starts ZOS + your chosen edge (`edge-filter`, Caddy, or `cloudflared`), runs `zos init`, and installs the `memory` and `inbox` modules.
 5. Enables the nightly encrypted backup systemd timer (`zos-backup.timer` → `/var/backups/zos`).
 
@@ -110,12 +110,12 @@ SSH into the server and run `deploy/install.sh` pinned to the release tag (`zos-
 > **Human step:** Never paste your owner passphrase into an AI chat.
 
 1. **Set the owner display name and passphrase:**
-   - If you ran `install.sh` interactively, it prompts for your display name (used in MCP instructions, defaulting to the current value) and owner passphrase (**asked twice, input hidden**, hashed with Argon2id into `/opt/zos/zos/.env`). For non-interactive runs you can pass `--owner-name "<name>"`.
+   - If you ran `install.sh` interactively, it prompts for your display name (used in MCP instructions, defaulting to the current value) and owner passphrase (**asked twice, input hidden**, hashed with Argon2id into `/opt/zos/.env`). For non-interactive runs you can pass `--owner-name "<name>"`.
    - If an agent ran `install.sh --skip-passphrase`, the installer prints `Owner passphrase NOT set — run Step 3`. SSH into the server yourself and run:
      ```bash
-     sudo bash /opt/zos/zos/deploy/install.sh
+     sudo bash /opt/zos/deploy/install.sh
      ```
-     Because `install.sh` is idempotent and reuses your persisted edge, domain, and ref/source from `/opt/zos/zos/.env`, it skips already-completed steps, prompts for the owner display name and missing passphrase (**asked twice, input hidden**), hashes it into `.env`, and recreates `zos`.
+     Because `install.sh` is idempotent and reuses your persisted edge, domain, and ref/source from `/opt/zos/.env`, it skips already-completed steps, prompts for the owner display name and missing passphrase (**asked twice, input hidden**), hashes it into `.env`, and recreates `zos`.
    - You can update your display name anytime later without restarting ZOS:
      ```bash
      docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
@@ -146,13 +146,13 @@ Run from the server:
      curl -s -o /dev/null -w "mcp=%{http_code}\n" http://127.0.0.1:8000/mcp
      ```
      Confirm `healthz=404`, `nope=404`, `well_known=200`, and `mcp=401`.
-   - **When using `--edge caddy`:** **wait a few seconds for Caddy to finish issuing the Let's Encrypt TLS certificate** (you can check `cd /opt/zos/zos && docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.caddy.yml logs --tail 20 caddy`), then confirm public `/healthz` is blocked (`404`):
+   - **When using `--edge caddy`:** **wait a few seconds for Caddy to finish issuing the Let's Encrypt TLS certificate** (you can check `cd /opt/zos && docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.caddy.yml logs --tail 20 caddy`), then confirm public `/healthz` is blocked (`404`):
      ```bash
      curl -s -o /dev/null -w "%{http_code}\n" https://zos.<your-domain>/healthz
      ```
 2. **Non-superuser Postgres check:**
    ```bash
-   cd /opt/zos/zos
+   cd /opt/zos
    docker compose --env-file .env -f deploy/docker-compose.yml exec -T zos \
      uv run --no-sync python -c "import os, psycopg; print(psycopg.connect(os.environ['DATABASE_URL']).execute('SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user').fetchone())"
    ```
@@ -178,7 +178,7 @@ Run from the server:
 4. **Nightly backup timer:**
    ```bash
    systemctl status zos-backup.timer
-   sudo /opt/zos/zos/deploy/backup/backup.sh
+   sudo /opt/zos/deploy/backup/backup.sh
    ```
    Confirm an encrypted `.dump.enc` file is created in `/var/backups/zos`.
 
@@ -199,20 +199,20 @@ Run from the server:
 - **ChatGPT / Claude web & mobile:** Add a custom MCP server pointing at `https://my-zos.exe.xyz/mcp` and complete OAuth sign-in in your browser.
   - `chatgpt.com`, `claude.ai`, and `agent.meta.ai` are seeded on the OAuth redirect allowlist by default (loopback hosts are always allowed).
   - If a new external client is rejected during OAuth registration, open **`https://my-zos.exe.xyz/admin/clients`** — you will see `"<client> tried to connect from <host>"` with **Allow** and **Dismiss** buttons (both audited). Click **Allow** and retry connecting the client.
-- **Headless / bearer scripts:** Create a bearer client on `/admin/clients` or from `/opt/zos/zos` on the server (token is printed once — **don't paste the token into chat**):
+- **Headless / bearer scripts:** Create a bearer client on `/admin/clients` or from `/opt/zos` on the server (token is printed once — **don't paste the token into chat**):
   ```bash
-  cd /opt/zos/zos
+  cd /opt/zos
   docker compose --env-file .env -f deploy/docker-compose.yml exec -T zos \
     uv run --no-sync zos client add <name> --bearer
   ```
   Pass the returned token as `Authorization: Bearer <token>`.
-- **Attach your Mac or any local MCP server (optional):** Open `/admin/modules` → **Runs on your machine**, add a device, and bridge any local stdio MCP server (such as [`mac-mcp`](../mac-mcp/) or the isolated `web` browser device) over `wss://my-zos.exe.xyz/actuator`. See [DEVICES.md](DEVICES.md).
+- **Attach your Mac or any local MCP server (optional):** Open `/admin/modules` → **Runs on your machine**, add a device, and bridge any local stdio MCP server (such as [`mac-mcp`](https://github.com/ez-gz/mac-mcp) or the isolated `web` browser device) over `wss://my-zos.exe.xyz/actuator`. See [DEVICES.md](DEVICES.md).
 
 ---
 
 ## Off-Box Nightly Backups (`rclone` Example)
 
-`zos-backup.timer` runs `/opt/zos/zos/deploy/backup/backup.sh` nightly at `03:15 UTC` (±15m jitter), creating AES-256-CBC (PBKDF2) encrypted `pg_dump` archives in `/var/backups/zos` (retaining 14 backups locally).
+`zos-backup.timer` runs `/opt/zos/deploy/backup/backup.sh` nightly at `03:15 UTC` (±15m jitter), creating AES-256-CBC (PBKDF2) encrypted `pg_dump` archives in `/var/backups/zos` (retaining 14 backups locally).
 
 To copy every encrypted backup off-box (S3, Cloudflare R2, Backblaze B2, Google Drive, etc.) without adding cloud SDKs to ZOS, configure `rclone` once and set `ZOS_BACKUP_POST_HOOK`:
 
@@ -221,13 +221,13 @@ To copy every encrypted backup off-box (S3, Cloudflare R2, Backblaze B2, Google 
    apt-get install -y rclone
    rclone config   # create a remote named e.g. 'offbox'
    ```
-2. Add the hook to `/opt/zos/zos/.env`:
+2. Add the hook to `/opt/zos/.env`:
    ```env
    ZOS_BACKUP_POST_HOOK='rclone copy "$ZOS_BACKUP_FILE" offbox:zos-backups/'
    ```
 3. Test immediately:
    ```bash
-   sudo /opt/zos/zos/deploy/backup/backup.sh
+   sudo /opt/zos/deploy/backup/backup.sh
    ```
 4. **Store `ZOS_BACKUP_KEY` and `ZOS_SECRET_KEY` in your password manager.** Without `ZOS_BACKUP_KEY` the backup cannot be decrypted; without `ZOS_SECRET_KEY` encrypted vault credentials and module secrets cannot be decrypted after restore.
 
@@ -235,12 +235,12 @@ To copy every encrypted backup off-box (S3, Cloudflare R2, Backblaze B2, Google 
 
 ## Updating ZOS
 
-`install.sh --update` takes an encrypted backup first, reuses your saved edge and domain from `/opt/zos/zos/.env`, fetches the requested ref (or pulls updated digest images), runs database migrations, upgrades installed modules (preserving all schemas, secrets, and manual tier/policy overrides), and recreates containers:
+`install.sh --update` takes an encrypted backup first, reuses your saved edge and domain from `/opt/zos/.env`, fetches the requested ref (or pulls updated digest images), runs database migrations, upgrades installed modules (preserving all schemas, secrets, and manual tier/policy overrides), and recreates containers:
 
 ```bash
-sudo bash /opt/zos/zos/deploy/install.sh --update --ref zos-v3.3.2
+sudo bash /opt/zos/deploy/install.sh --update --ref v3.4.0
 ```
-*(Replace `zos-v3.3.2` with a newer release tag when upgrading, omit `--ref` to refresh your persisted ref or `--local-source`, or pass `--ref main` to track the development branch.)*
+*(Replace `v3.4.0` with a newer release tag when upgrading, omit `--ref` to refresh your persisted ref or `--local-source`, or pass `--ref main` to track the development branch.)*
 
 ---
 
@@ -255,16 +255,16 @@ Follow the full migration and restore runbook in [TESTING.md § 11 (Moving ZOS t
 ## Edge Alternatives (`--edge cloudflared` / `--edge none`)
 
 - **Cloudflare Named Tunnel (`--edge cloudflared`):**
-  1. **Containerized token mode (recommended for Cloudflare):** Create a remotely-managed Named Tunnel in Cloudflare Zero Trust, set its Public Hostname (`zos.<your-domain>`) service URL to **`http://edge-filter:8000`**, put `CLOUDFLARED_TOKEN=<token>` in `/opt/zos/zos/.env`, and run:
+  1. **Containerized token mode (recommended for Cloudflare):** Create a remotely-managed Named Tunnel in Cloudflare Zero Trust, set its Public Hostname (`zos.<your-domain>`) service URL to **`http://edge-filter:8000`**, put `CLOUDFLARED_TOKEN=<token>` in `/opt/zos/.env`, and run:
      ```bash
-     sudo bash /opt/zos/zos/deploy/install.sh --domain zos.<your-domain> --edge cloudflared --ref zos-v3.3.2
+     sudo bash /opt/zos/deploy/install.sh --domain zos.<your-domain> --edge cloudflared --ref v3.4.0
      ```
      `edge-filter` publishes no host ports and `cloudflared` is network-isolated on `zos_edge` so traffic can only reach `edge-filter:8000` (enforcing the allowlist, blocking `/healthz`, and allowing `/actuator` WebSockets for remote devices such as `mac-mcp`).
   2. **Host-side locally-managed mode:** Leave `CLOUDFLARED_TOKEN` unset and configure host `~/.cloudflared/config.yml` from `deploy/cloudflared/config.yml.example` (proxies allowlisted paths including `/actuator` to `http://127.0.0.1:8787`, catch-all `404`).
   3. Optionally add Cloudflare Access on browser-only paths (`/admin*`, `/oauth/authorize`, `/connect/*`) while leaving `/mcp`, `/.well-known/*`, `/oauth/register`, `/oauth/token`, and `/actuator` bypassing Access.
 - **Local / rehearsal (`--edge none`):**
   ```bash
-  cd /path/to/lowercaseLabs/zos
+  cd /path/to/zos
   sudo bash deploy/install.sh --edge none --local-source .
   ```
   Binds only `127.0.0.1:8787` with no edge proxy.
@@ -286,7 +286,7 @@ Gmail and Google Calendar run as two isolated egress modules (`gmail` and `gcal`
    - Open **`https://my-zos.exe.xyz/admin/modules`**, click **Install** on **Gmail** and **Google Calendar**, and enter `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for each (stored encrypted in the ZOS vault).
    - Or install via CLI:
      ```bash
-     cd /opt/zos/zos
+     cd /opt/zos
      docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
        uv run --no-sync zos module install gmail \
        --config GOOGLE_CLIENT_ID=<id> --config GOOGLE_CLIENT_SECRET=<secret>

@@ -1,6 +1,6 @@
 ---
 name: zos-develop
-description: Develop on the lowercaseLabs/zos repository (and sibling mac-mcp package). Use when editing ZOS core, adding a container module or device, writing SQL migrations, running test suites, logging DECISIONS.md entries, or preparing release-ready changes.
+description: Develop on the ez-gz/zos repository. Use when editing ZOS core, adding a container module or device, writing SQL migrations, running test suites, logging DECISIONS.md entries, or preparing release-ready changes.
 ---
 
 # Developing on ZOS
@@ -20,15 +20,14 @@ Read [`AGENTS.md`](../../AGENTS.md), [`PLAN.md`](../../PLAN.md), [`SCHEMA.md`](.
 Start a disposable Postgres 17 test container on `127.0.0.1:55432` (never touch a live volume — see [`TESTING.md`](../../TESTING.md) § 12), then run `uv run ruff check` and `uv run pytest` for every touched package:
 
 ```bash
-# Core (from zos/)
+# Core (from repo root)
 TEST_DATABASE_URL=postgresql://zos:zos@127.0.0.1:55432/zos_test uv run ruff check
 TEST_DATABASE_URL=postgresql://zos:zos@127.0.0.1:55432/zos_test uv run pytest
 
-# Device bridge, web device, standalone mac-mcp, and modules
-(cd zos/device && uv run ruff check && uv run pytest)
-(cd zos/devices/web && uv run ruff check && uv run pytest)
-(cd mac-mcp && uv run ruff check && uv run pytest)
-(cd zos/modules/<slug> && uv run ruff check && uv run pytest)
+# Device bridge, web device, and modules
+(cd device && uv run ruff check && uv run pytest)
+(cd devices/web && uv run ruff check && uv run pytest)
+(cd modules/<slug> && uv run ruff check && uv run pytest)
 ```
 
 Every task must end with `ruff check` and `pytest` green.
@@ -41,7 +40,7 @@ Follow Module Contract v1.1 in [`MODULES.md`](../../MODULES.md) and [`catalog/RE
 3. **Owner-visibility rule:** every stateful module must expose **all** of its underlying state at `/admin/m/<slug>/` without mutating per-client state on owner reads.
 4. Keep `[network] egress = false` unless outbound internet access is strictly required.
 5. Add `catalog/modules/<slug>.toml` (`manifest_version = 2`, explicit `[tiers]`, digest-pinned `image` for production or `build = "modules/<slug>"` for first-party dev).
-6. Add the module to `.github/workflows/zos.yml` and `.github/workflows/zos-publish.yml`.
+6. Add the module to `.github/workflows/ci.yml` and `.github/workflows/publish.yml`.
 
 ## 4. Adding a device or core SQL migration
 
@@ -50,7 +49,7 @@ Follow Module Contract v1.1 in [`MODULES.md`](../../MODULES.md) and [`catalog/RE
 
 ## 5. Releases (human or lead only)
 
-Pushing a tag matching `zos-v*` triggers [`.github/workflows/zos-publish.yml`](../../../.github/workflows/zos-publish.yml), which builds and pushes multi-arch (`linux/amd64`, `linux/arm64`) core and module images to GHCR (`ghcr.io/<owner>/zos*:<tag>`) and records their `@sha256:` digests. **Tagging, pushing, and releasing are strictly a human or lead decision** — never push tags or run releases autonomously.
+Pushing a tag matching `v*` triggers [`.github/workflows/publish.yml`](../../.github/workflows/publish.yml), which builds and pushes multi-arch (`linux/amd64`, `linux/arm64`) core and module images to GHCR (`ghcr.io/ez-gz/zos*:<tag>`) and records their `@sha256:` digests. **Tagging, pushing, and releasing are strictly a human or lead decision** — never push tags or run releases autonomously.
 
 ## Safety and privacy rules
 

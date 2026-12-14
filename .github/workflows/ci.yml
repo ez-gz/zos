@@ -1,0 +1,137 @@
+name: ZOS CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: zos
+          POSTGRES_PASSWORD: zos
+          POSTGRES_DB: zos_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd="pg_isready -U zos -d zos_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Core — lint and test
+        env:
+          TEST_DATABASE_URL: postgresql://zos:zos@127.0.0.1:55432/zos_test
+        run: |
+          uv sync --frozen
+          uv run ruff check
+          uv run pytest
+
+      - name: Device bridge — lint and test
+        working-directory: device
+        run: |
+          uv sync --frozen
+          uv run ruff check
+          uv run pytest
+
+      - name: Inbox module — lint and test
+        working-directory: modules/inbox
+        env:
+          TEST_DATABASE_URL: postgresql://zos:zos@127.0.0.1:55432/zos_test
+        run: |
+          uv sync --frozen
+          uv run ruff check
+          uv run pytest
+
+      - name: Memory module — lint and test
+        working-directory: modules/memory
+        env:
+          TEST_DATABASE_URL: postgresql://zos:zos@127.0.0.1:55432/zos_test
+        run: |
+          uv sync --frozen
+          uv run ruff check
+          uv run pytest
+
+      - name: Google module — lint and test
+        working-directory: modules/google
+        env:
+          TEST_DATABASE_URL: postgresql://zos:zos@127.0.0.1:55432/zos_test
+        run: |
+          uv sync --frozen
+          uv run ruff check
+          uv run pytest
+
+      - name: Tasks module — lint and test
+        working-directory: modules/tasks
+        env:
+          TEST_DATABASE_URL: postgresql://zos:zos@127.0.0.1:55432/zos_test
+        run: |
+          uv sync --frozen
+          uv run ruff check
+          uv run pytest
+
+      - name: Files module — lint and test
+        working-directory: modules/files
+        env:
+          TEST_DATABASE_URL: postgresql://zos:zos@127.0.0.1:55432/zos_test
+        run: |
+          uv sync --frozen
+          uv run ruff check
+          uv run pytest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Excalidraw module — build offline editor, lint and test
+        working-directory: modules/excalidraw
+        env:
+          TEST_DATABASE_URL: postgresql://zos:zos@127.0.0.1:55432/zos_test
+        run: |
+          npm ci --prefix editor
+          npm run build --prefix editor
+          uv sync --frozen
+          uv run playwright install --with-deps chromium
+          uv run ruff check
+          uv run pytest
+
+      - name: Apps module — lint, test and verify Chromium sandbox
+        working-directory: modules/apps
+        env:
+          TEST_DATABASE_URL: postgresql://zos:zos@127.0.0.1:55432/zos_test
+          APPS_REQUIRE_CHROMIUM: "1"
+        run: |
+          uv sync --frozen
+          uv run playwright install --with-deps chromium
+          uv run ruff check
+          uv run pytest
+
+      - name: Web device — lint and test
+        working-directory: devices/web
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          E2E_DIR="${RUNNER_TEMP}/zos-web-e2e"
+          mkdir -p "${E2E_DIR}"
+          npm install --prefix "${E2E_DIR}" --no-audit --no-fund --save-exact "@playwright/mcp@${VERSION}"
+          PLAYWRIGHT_BROWSERS_PATH="${E2E_DIR}/browsers" \
+            node "${E2E_DIR}/node_modules/@playwright/mcp/cli.js" install-browser chromium
+          uv sync --frozen
+          uv run ruff check
+          ZOS_WEB_E2E_MCP_DIR="${E2E_DIR}" PLAYWRIGHT_BROWSERS_PATH="${E2E_DIR}/browsers" uv run pytest
