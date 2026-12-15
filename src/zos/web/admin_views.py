@@ -533,8 +533,36 @@ def render_clients_page(
     rows = []
     for c in clients:
         cid = str(c["id"])
+        reg_name = str(c["name"])
+        disp_name = (c.get("display_name") or "").strip() or None
+        effective_name = str(c.get("effective_name") or disp_name or reg_name)
+        full_id = str(c.get("oauth_client_id") or cid)
+        short_id = str(c.get("short_id") or (full_id[:14] if c.get("oauth_client_id") else cid[:8]))
+        redirect_hosts = [str(h) for h in (c.get("redirect_hosts") or ()) if h]
+        meta_parts = [short_id]
+        if redirect_hosts:
+            meta_parts.append(", ".join(redirect_hosts))
+        reg_sub = (
+            f'<span class="sub">registered as {_e(reg_name)}</span>'
+            if disp_name and disp_name != reg_name
+            else ""
+        )
+
         trust = _badge("untrusted", "warn") if c["trust_ceiling"] == "untrusted" else _badge("owner", "muted")
-        actions = []
+        rename_form = (
+            '<details class="disclose"><summary class="btn ghost sm">Rename</summary>'
+            '<div class="disclose-body">'
+            + _post(
+                "/admin/clients/rename",
+                csrf_token,
+                f'<input type="text" name="display_name" value="{_e(disp_name or "")}" '
+                f'placeholder="{_e(reg_name)}" maxlength="120" aria-label="Display name">'
+                '<button type="submit" class="secondary sm">Save</button>',
+                client_id=cid,
+            )
+            + "</div></details>"
+        )
+        actions = [rename_form]
         if c["kind"] == "bearer":
             actions.append(
                 _post("/admin/clients/token", csrf_token, '<button type="submit" class="ghost sm">New token</button>', client_name=c["name"])
@@ -544,15 +572,17 @@ def render_clients_page(
             )
         else:
             actions.append(
-                _post("/admin/clients/delete", csrf_token, '<button type="submit" class="ghost sm">Prune</button>', client_id=cid)
+                _confirm("Delete", "/admin/clients/delete", csrf_token, "Delete client", client_id=cid)
             )
         actions.append(_confirm("Revoke", "/admin/clients/revoke", csrf_token, "Revoke all tokens", client_id=cid))
         rows.append(
             "<tr>"
-            f'<td class="lead" data-label="Client"><strong>{_e(c["name"])}</strong><span class="sub mono">{_e(c["oauth_client_id"] or cid)}</span></td>'
+            f'<td class="lead" data-label="Client"><strong>{_e(effective_name)}</strong>{reg_sub}'
+            f'<span class="sub mono" title="{_e(full_id)}">{_e(" · ".join(meta_parts))}</span></td>'
             f'<td data-label="Kind" class="muted">{_e(c["kind"])}</td>'
             f'<td data-label="Trust ceiling">{trust}</td>'
             f'<td data-label="Active tokens" class="num">{int(c["active_token_count"])}</td>'
+            f'<td data-label="Created" class="num muted">{_ts(c.get("created_at"))}</td>'
             f'<td data-label="Last seen" class="num muted">{_ts(c["last_seen_at"])}</td>'
             f'<td class="actions"><div class="row">{"".join(actions)}</div></td>'
             "</tr>"
@@ -622,7 +652,7 @@ def render_clients_page(
         + _section(
             "Registered clients",
             _table(
-                ["Client", "Kind", "Trust", ("Tokens", "num"), ("Last seen", "num"), ("", "actions")],
+                ["Client", "Kind", "Trust", ("Tokens", "num"), ("Created", "num"), ("Last seen", "num"), ("", "actions")],
                 rows,
                 empty="No clients yet.",
             ),
@@ -682,7 +712,7 @@ def render_policy_page(
     custom_rules = matrix["custom_rules"]
 
     client_headers = "".join(
-        f'<th class="client">{_e(c["name"])}<span class="sub">{_e(c["trust_ceiling"])}</span></th>' for c in clients
+        f'<th class="client">{_e(c.get("effective_name") or c["name"])}<span class="sub">{_e(c["trust_ceiling"])}</span></th>' for c in clients
     )
 
     def tool_row(t: dict[str, Any]) -> str:
@@ -788,7 +818,7 @@ def render_policy_page(
         )
 
     client_options = '<option value="">All clients</option>' + "".join(
-        f'<option value="{_e(c["id"])}">{_e(c["name"])} ({_e(c["kind"])})</option>' for c in clients
+        f'<option value="{_e(c["id"])}">{_e(c.get("effective_name") or c["name"])} ({_e(c["kind"])})</option>' for c in clients
     )
     pattern_form = f"""
     <div class="panel"><div class="panel-body">

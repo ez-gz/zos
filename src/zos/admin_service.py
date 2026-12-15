@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from mcp.shared.auth import OAuthClientInformationFull
@@ -46,6 +47,9 @@ from zos.db.queries import (
 )
 from zos.db.queries import (
     disable_client as db_disable_client,
+)
+from zos.db.queries import (
+    rename_client as db_rename_client,
 )
 from zos.db.queries import (
     rotate_device_token as db_rotate_device_token,
@@ -213,6 +217,56 @@ class AdminService:
             )
         return count
 
+    async def rename_client(
+        self,
+        *,
+        client_identifier: str,
+        display_name: str,
+        principal_slug: str | None = None,
+    ) -> dict[str, Any]:
+        """Set (or clear if blank) the owner display name for a client and record client.renamed."""
+        clean_id = client_identifier.strip()
+        if not clean_id:
+            raise ValueError("Must specify client ID or name to rename")
+
+        clean_display = display_name.strip()
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in clean_display):
+            raise ValueError("Display name cannot contain control characters")
+        if len(clean_display) > 120:
+            raise ValueError("Display name must be at most 120 characters")
+        new_display_name: str | None = clean_display or None
+
+        p, sp = await get_principal_and_space(self.pool, principal_slug)
+        c = await find_client_by_name_or_id(self.pool, principal_id=p["id"], identifier=clean_id)
+        if c is None:
+            raise ValueError(f"Client not found: {clean_id}")
+
+        old_display_name = c.get("display_name")
+        updated = await db_rename_client(
+            self.pool,
+            principal_id=p["id"],
+            client_id=c["id"],
+            display_name=new_display_name,
+        )
+        if updated is None:
+            raise ValueError(f"Client not found: {clean_id}")
+
+        updated["effective_name"] = updated["display_name"] or updated["name"]
+        await record_event(
+            self.pool,
+            principal_id=p["id"],
+            space_id=sp["id"],
+            client_id=updated["id"],
+            event_type="client.renamed",
+            payload={
+                "old_display_name": old_display_name,
+                "new_display_name": updated["display_name"],
+                "registered_name": updated["name"],
+                "kind": updated["kind"],
+            },
+        )
+        return updated
+
     async def delete_oauth_client(
         self,
         *,
@@ -221,19 +275,20 @@ class AdminService:
     ) -> dict[str, Any]:
         clean_id = client_identifier.strip()
         if not clean_id:
-            raise ValueError("Must specify OAuth client ID or name to prune")
+            raise ValueError("Must specify OAuth client ID or name to delete")
 
         p, sp = await get_principal_and_space(self.pool, principal_slug)
         c = await find_client_by_name_or_id(self.pool, principal_id=p["id"], identifier=clean_id)
         if c is None:
             raise ValueError(f"Client not found: {clean_id}")
         if c["kind"] != "oauth":
-            raise ValueError("Only OAuth clients can be pruned; revoke bearer tokens instead.")
+            raise ValueError("Only OAuth clients can be deleted; disable bearer clients instead.")
 
         deleted = await delete_oauth_client(self.pool, principal_id=p["id"], client_id=c["id"])
         if deleted is None:
             raise ValueError(f"OAuth client not found: {clean_id}")
 
+        deleted["effective_name"] = deleted.get("display_name") or deleted["name"]
         await record_event(
             self.pool,
             principal_id=p["id"],
@@ -243,8 +298,10 @@ class AdminService:
             payload={
                 "deleted_client_id": str(deleted["id"]),
                 "name": deleted["name"],
+                "display_name": deleted.get("display_name"),
                 "kind": "oauth",
                 "oauth_client_id": deleted.get("oauth_client_id"),
+                "revoked_tokens": int(deleted.get("revoked_tokens", 0)),
             },
         )
         return deleted
@@ -1131,6 +1188,26 @@ class AdminService:
             "pending_approvals_count": int(pending_approvals_row["cnt"]) if pending_approvals_row is not None else 0,
         }
 
+    @staticmethod
+    def _extract_redirect_hosts(redirect_uris: list[str] | None) -> list[str]:
+        hosts: list[str] = []
+        seen: set[str] = set()
+        for uri in redirect_uris or ():
+            try:
+                host = (urlsplit(uri).hostname or "").strip().lower()
+            except ValueError:
+                host = ""
+            if host and host not in seen:
+                seen.add(host)
+                hosts.append(host)
+        return hosts
+
+    @staticmethod
+    def _short_client_id(client_id: Any, oauth_client_id: str | None) -> str:
+        if oauth_client_id:
+            return oauth_client_id[:14]
+        return str(client_id)[:8]
+
     async def list_clients(self, *, include_disabled: bool = False) -> list[dict[str, Any]]:
         where_clause = "" if include_disabled else "WHERE c.disabled_at IS NULL"
         async with self.pool.connection() as conn:
@@ -1139,8 +1216,10 @@ class AdminService:
                 SELECT
                     c.id,
                     c.name,
+                    c.display_name,
                     c.kind,
                     c.oauth_client_id,
+                    c.redirect_uris,
                     c.trust_ceiling,
                     c.created_at,
                     c.last_seen_at,
@@ -1157,7 +1236,16 @@ class AdminService:
                 ORDER BY c.created_at DESC
                 """
             )
-            return [dict(row) for row in await cur.fetchall()]
+            results: list[dict[str, Any]] = []
+            for raw in await cur.fetchall():
+                item = dict(raw)
+                display_name = (item.get("display_name") or "").strip() or None
+                item["display_name"] = display_name
+                item["effective_name"] = display_name or item["name"]
+                item["short_id"] = self._short_client_id(item["id"], item.get("oauth_client_id"))
+                item["redirect_hosts"] = self._extract_redirect_hosts(item.get("redirect_uris"))
+                results.append(item)
+            return results
 
     async def get_policy_matrix(self, registry: ProviderRegistry) -> dict[str, Any]:
         clients = await self.list_clients()
@@ -1225,7 +1313,7 @@ class AdminService:
                 per_client.append(
                     {
                         "client_id": c["id"],
-                        "client_name": c["name"],
+                        "client_name": c["effective_name"],
                         "effective": eff,
                         "explicit": c_rules.get(exposed_name),
                     }
@@ -1271,7 +1359,7 @@ class AdminService:
 
         # Collect any wildcard / custom rules so they remain visible and clearable
         custom_rules: list[dict[str, Any]] = []
-        client_names = {c["id"]: c["name"] for c in clients}
+        client_names = {c["id"]: c["effective_name"] for c in clients}
         for pat, dec in sorted(global_rules.items()):
             if pat not in seen_names:
                 custom_rules.append({"client_id": None, "client_name": "*", "pattern": pat, "decision": dec})
@@ -1338,7 +1426,7 @@ class AdminService:
                     e.outcome,
                     e.args_digest,
                     e.client_id,
-                    c.name AS client_name,
+                    COALESCE(NULLIF(BTRIM(c.display_name), ''), c.name) AS client_name,
                     e.provider_id,
                     pr.slug AS provider_slug
                 FROM events e
@@ -1352,7 +1440,13 @@ class AdminService:
             )
             rows = [dict(r) for r in await cur.fetchall()]
 
-            cur = await conn.execute("SELECT id, name FROM clients ORDER BY name ASC")
+            cur = await conn.execute(
+                """
+                SELECT id, COALESCE(NULLIF(BTRIM(display_name), ''), name) AS name
+                FROM clients
+                ORDER BY name ASC
+                """
+            )
             filter_clients = [dict(r) for r in await cur.fetchall()]
 
             cur = await conn.execute("SELECT id, slug FROM providers ORDER BY slug ASC")

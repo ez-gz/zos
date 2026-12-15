@@ -315,6 +315,32 @@ def create_admin_routes(
 
         return await _render_clients(session, notice=notice, error=error)
 
+    async def clients_rename(request: Request) -> Response:
+        session = _require_session(request)
+        if session is None:
+            return _redirect("/admin/login")
+        data = await _require_csrf(request, session)
+        if data is None:
+            return _html("<h1>Invalid CSRF token</h1>", status_code=403)
+
+        client_id = data.get("client_id", "").strip()
+        display_name = data.get("display_name", "")
+        error = None
+        notice = None
+        try:
+            updated = await service.rename_client(
+                client_identifier=client_id,
+                display_name=display_name,
+            )
+            if updated["display_name"]:
+                notice = f"Renamed client to '{updated['display_name']}'."
+            else:
+                notice = f"Cleared display name for '{updated['name']}'."
+        except Exception as exc:
+            error = str(exc)
+
+        return await _render_clients(session, notice=notice, error=error)
+
     async def clients_delete(request: Request) -> Response:
         session = _require_session(request)
         if session is None:
@@ -328,7 +354,8 @@ def create_admin_routes(
         notice = None
         try:
             deleted = await service.delete_oauth_client(client_identifier=client_id)
-            notice = f"Pruned OAuth client '{deleted['name']}'."
+            label = deleted.get("effective_name") or deleted["name"]
+            notice = f"Deleted OAuth client '{label}'."
         except Exception as exc:
             error = str(exc)
 
@@ -1209,6 +1236,7 @@ def create_admin_routes(
         Route("/admin/clients", clients_page, methods=["GET"]),
         Route("/admin/clients/create", clients_create, methods=["POST"]),
         Route("/admin/clients/token", clients_new_token, methods=["POST"]),
+        Route("/admin/clients/rename", clients_rename, methods=["POST"]),
         Route("/admin/clients/revoke", clients_revoke, methods=["POST"]),
         Route("/admin/clients/disable", clients_disable, methods=["POST"]),
         Route("/admin/clients/delete", clients_delete, methods=["POST"]),

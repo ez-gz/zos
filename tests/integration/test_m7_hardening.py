@@ -365,10 +365,10 @@ async def test_m7_dcr_rate_limit_and_oauth_client_cap_with_admin_prune(db_pool) 
         r_no_csrf = await client.post("/admin/clients/delete", data={"client_id": prune_id})
         assert r_no_csrf.status_code == 403
 
-        # Valid CSRF prunes client + records client.deleted event
+        # Valid CSRF deletes client + records client.deleted event
         r_del = await client.post("/admin/clients/delete", data={"csrf_token": csrf, "client_id": prune_id})
         assert r_del.status_code == 200
-        assert "Pruned OAuth client" in r_del.text
+        assert "Deleted OAuth client" in r_del.text
         assert "OAuth: 1 / 2" in r_del.text
 
         # Now DCR succeeds again!

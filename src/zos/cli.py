@@ -242,12 +242,42 @@ def client_add_cmd(
     typer.echo(f"token={res['token']}")
 
 
+@client_app.command("rename")
+def client_rename_cmd(
+    client: Annotated[str, typer.Argument(help="Client UUID, oauth_client_id, or name")],
+    display_name: Annotated[
+        str,
+        typer.Argument(help="Owner display name shown in /admin (pass empty string to clear)"),
+    ],
+    principal: Annotated[str | None, typer.Option("--principal", help="Principal slug")] = None,
+) -> None:
+    """Set or clear a client's owner display name."""
+
+    async def _run() -> dict:
+        s = _settings()
+        async with open_pool(s.database_url) as pool:
+            return await AdminService(pool).rename_client(
+                client_identifier=client,
+                display_name=display_name,
+                principal_slug=principal,
+            )
+
+    try:
+        res = asyncio.run(_run())
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(
+        f"Renamed client id={res['id']} display_name={res['display_name'] or '(cleared)'} registered={res['name']}"
+    )
+
+
 @client_app.command("delete")
 def client_delete_cmd(
     client: Annotated[str, typer.Argument(help="OAuth client UUID, oauth_client_id, or name")],
     principal: Annotated[str | None, typer.Option("--principal", help="Principal slug")] = None,
 ) -> None:
-    """Prune an OAuth client (cascades tokens/codes/policies, preserves audit events)."""
+    """Delete an OAuth client (revokes tokens/codes/policies, preserves audit events)."""
 
     async def _run() -> dict:
         s = _settings()
@@ -258,7 +288,7 @@ def client_delete_cmd(
             )
 
     res = asyncio.run(_run())
-    typer.echo(f"Pruned OAuth client name={res['name']} id={res['id']}")
+    typer.echo(f"Deleted OAuth client name={res['name']} id={res['id']}")
 
 
 @client_app.command("disable")

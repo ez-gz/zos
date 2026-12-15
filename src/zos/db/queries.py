@@ -361,7 +361,7 @@ async def find_client_by_name_or_id(
 
         if parsed_uuid is not None:
             cur = await conn.execute(
-                f"SELECT id, name, kind, default_space_id, trust_ceiling FROM clients "
+                f"SELECT id, name, display_name, kind, oauth_client_id, default_space_id, trust_ceiling FROM clients "
                 f"WHERE principal_id = %s AND id = %s{disabled_clause}",
                 (principal_id, parsed_uuid),
             )
@@ -371,7 +371,7 @@ async def find_client_by_name_or_id(
 
         cur = await conn.execute(
             f"""
-            SELECT id, name, kind, default_space_id, trust_ceiling FROM clients
+            SELECT id, name, display_name, kind, oauth_client_id, default_space_id, trust_ceiling FROM clients
             WHERE principal_id = %s AND (oauth_client_id = %s OR name = %s){disabled_clause}
             ORDER BY CASE WHEN kind = 'bearer' THEN 0 ELSE 1 END, created_at ASC
             LIMIT 1
@@ -379,6 +379,29 @@ async def find_client_by_name_or_id(
             (principal_id, identifier, identifier),
         )
         row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def rename_client(
+    pool: AsyncConnectionPool[AsyncConnection[DictRow]],
+    *,
+    principal_id: UUID,
+    client_id: UUID,
+    display_name: str | None,
+) -> dict[str, Any] | None:
+    """Set or clear the owner display_name for an active client."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            """
+            UPDATE clients
+            SET display_name = %s
+            WHERE principal_id = %s AND id = %s AND disabled_at IS NULL
+            RETURNING id, name, display_name, kind, oauth_client_id
+            """,
+            (display_name, principal_id, client_id),
+        )
+        row = await cur.fetchone()
+        await conn.commit()
         return dict(row) if row else None
 
 
@@ -423,19 +446,37 @@ async def delete_oauth_client(
     principal_id: UUID,
     client_id: UUID,
 ) -> dict[str, Any] | None:
-    """Delete an OAuth client (cascading codes/tokens/policies, preserving events). Returns deleted row."""
-    async with pool.connection() as conn:
+    """Delete an OAuth client and its tokens/codes/policies (preserving events). Returns deleted row."""
+    async with pool.connection() as conn, conn.transaction():
+        check = await conn.execute(
+            """
+            SELECT id FROM clients
+            WHERE principal_id = %s AND id = %s AND kind = 'oauth'
+            FOR UPDATE
+            """,
+            (principal_id, client_id),
+        )
+        if await check.fetchone() is None:
+            return None
+
+        tok_cur = await conn.execute("DELETE FROM tokens WHERE client_id = %s", (client_id,))
+        revoked_count = int(tok_cur.rowcount or 0)
+        await conn.execute("DELETE FROM oauth_codes WHERE client_id = %s", (client_id,))
+
         cur = await conn.execute(
             """
             DELETE FROM clients
             WHERE principal_id = %s AND id = %s AND kind = 'oauth'
-            RETURNING id, name, kind, oauth_client_id
+            RETURNING id, name, display_name, kind, oauth_client_id
             """,
             (principal_id, client_id),
         )
         row = await cur.fetchone()
-        await conn.commit()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        res = dict(row)
+        res["revoked_tokens"] = revoked_count
+        return res
 
 
 async def set_provider_backend(
