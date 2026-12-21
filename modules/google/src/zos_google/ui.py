@@ -356,7 +356,14 @@ def create_ui_app(
 </html>"""
 
     async def healthz(request: Request) -> JSONResponse:
-        return JSONResponse({"ok": True, "module": service, "service": "ui"})
+        try:
+            st = await client.store.get_connection_status()
+        except Exception:
+            return JSONResponse({"ok": True, "module": service, "service": "ui"})
+        conn: dict[str, Any] = {"status": str(st["status"])}
+        if st["status"] == "needs_reauth":
+            conn["detail"] = str(st.get("reauth_error") or "invalid_grant")
+        return JSONResponse({"ok": True, "module": service, "service": "ui", "connection": conn})
 
     async def index_view(request: Request) -> Response:
         if _verify_owner(request) is None:
@@ -371,17 +378,39 @@ def create_ui_app(
         notice_html = f'<div class="notice notice-ok" role="status"><div>{_e(notice)}</div></div>' if notice else ""
         err_html = f'<div class="notice notice-err" role="alert"><div>{_e(err)}</div></div>' if err else ""
 
-        connected = bool(status["connected"])
-        badge = (
-            '<span class="badge badge-ok">Connected</span>'
-            if connected
-            else '<span class="badge badge-muted">Not connected</span>'
-        )
+        conn_state = str(status.get("status") or ("connected" if status.get("connected") else "not_connected"))
+        connected = conn_state == "connected"
+        needs_reauth = conn_state == "needs_reauth"
+        has_row = connected or needs_reauth
+
+        if connected:
+            badge = '<span class="badge badge-ok">Connected</span>'
+        elif needs_reauth:
+            badge = '<span class="badge badge-err">Needs re-auth</span>'
+        else:
+            badge = '<span class="badge badge-muted">Not connected</span>'
+
+        reauth_warn = ""
+        if needs_reauth:
+            err_code = str(status.get("reauth_error") or "invalid_grant")
+            failed_at = status.get("reauth_failed_at")
+            when_str = (
+                str(failed_at).replace("T", " ")[:19] + " UTC"
+                if failed_at
+                else "unknown time"
+            )
+            reauth_warn = (
+                '<div class="notice notice-err" role="alert"><div>'
+                f"Needs re-auth: Google revoked or expired the token "
+                f"(<code>{_e(err_code)}</code>, {_e(when_str)})."
+                "</div></div>"
+            )
+
         scopes_html = (
             "".join(f'<span class="chip">{_e(s)}</span>' for s in (status["scopes"] or client.scopes))
         )
 
-        connect_label = f"Reconnect {title_label}" if connected else f"Connect {title_label}"
+        connect_label = f"Reconnect {title_label}" if has_row else f"Connect {title_label}"
         connect_disabled = "" if client.is_configured else "disabled"
         config_warn = (
             ""
@@ -390,7 +419,7 @@ def create_ui_app(
         )
 
         disconnect_form = ""
-        if connected:
+        if has_row:
             disconnect_form = f"""
             <details class="disclose"><summary class="btn ghost">Disconnect</summary>
               <div class="disclose-body">
@@ -424,7 +453,7 @@ def create_ui_app(
             </section>
             """
 
-        account_display = _e(status["account"]) if connected else '<span class="faint">—</span>'
+        account_display = _e(status["account"]) if has_row and status.get("account") else '<span class="faint">—</span>'
         updated_display = (
             _e(str(status["updated_at"]).replace("T", " ")[:19] + " UTC")
             if status.get("updated_at")
@@ -441,6 +470,7 @@ def create_ui_app(
         </header>
         {notice_html}
         {err_html}
+        {reauth_warn}
         {config_warn}
         <div class="card">
           <dl class="kv">
@@ -480,7 +510,17 @@ def create_ui_app(
             )
         state = await client.store.create_oauth_state()
         callback_url = _derive_callback_url(request, service=service)
-        auth_url = client.build_authorize_url(redirect_uri=callback_url, state=state)
+        existing = await client.store.load_tokens()
+        needs_consent = (
+            existing is None
+            or not existing.get("refresh_token")
+            or existing.get("status") != "connected"
+        )
+        auth_url = client.build_authorize_url(
+            redirect_uri=callback_url,
+            state=state,
+            prompt_consent=needs_consent,
+        )
         return RedirectResponse(auth_url, status_code=302)
 
     async def callback_view(request: Request) -> Response:

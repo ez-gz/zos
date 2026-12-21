@@ -328,13 +328,18 @@ async def test_gmail_oauth_ui_encrypted_tokens_mcp_tools_refresh_and_backoff() -
                 assert not r_s2.is_error
                 assert state_box["refresh_count"] == 1
 
-                # Revoked refresh token -> deletes stored credential and returns reconnect hint
+                # Revoked refresh token -> marks needs_reauth (preserves row) and returns reconnect hint
                 state_box["valid_access"] = "expired-again"
                 state_box["revoke_refresh"] = True
                 r_rev = await sess.call_tool("search", {"query": "lunch"}, meta=meta_for("search", {"query": "lunch"}))
                 assert r_rev.is_error
                 assert "/admin/m/gmail" in r_rev.content[0].text
-                assert (await store.get_connection_status())["connected"] is False
+                st_rev = await store.get_connection_status()
+                assert st_rev["connected"] is False
+                assert st_rev["status"] == "needs_reauth"
+                assert st_rev["account"] == "owner@example.com"
+                assert st_rev["reauth_error"] == "invalid_grant"
+                assert st_rev["reauth_failed_at"] is not None
         finally:
             srv.should_exit = True
             await task
@@ -503,3 +508,299 @@ async def test_gcal_api_and_mcp_backends_and_ui_switch() -> None:
     finally:
         remote_srv.should_exit = True
         await remote_task
+
+
+async def test_zgo1_invalid_grant_marks_needs_reauth_preserves_row_and_reconnect_clears() -> None:
+    """invalid_grant/unauthorized_client marks needs_reauth without deleting the row,
+    reports needs_reauth via /healthz and UI, and clears cleanly on reconnect.
+    """
+    state_box: dict[str, Any] = {"fail_code": "invalid_grant", "next_rt": "rt-after-reconnect"}
+
+    def fake_google(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith("https://oauth2.googleapis.com/token"):
+            body = parse_qs(request.content.decode("utf-8"))
+            grant = body.get("grant_type", [""])[0]
+            if grant == "refresh_token":
+                return httpx.Response(400, json={"error": state_box["fail_code"]})
+            if grant == "authorization_code":
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "at-reconnected",
+                        "refresh_token": state_box["next_rt"],
+                        "expires_in": 3600,
+                        "scope": "https://www.googleapis.com/auth/gmail.readonly",
+                    },
+                )
+        if url.startswith("https://gmail.googleapis.com/gmail/v1/users/me/profile"):
+            return httpx.Response(200, json={"emailAddress": "owner@example.com"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(fake_google)
+
+    async with _temp_store("gmail") as store:
+        gclient = GoogleClient(
+            store,
+            service="gmail",
+            client_id="cid-zgo1",
+            client_secret="csec-zgo1",
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        )
+        ui_app = create_ui_app(gclient, service="gmail", module_secret=SECRET)
+        hdr, sig = sign_http_caller(SECRET, principal_id="p-1", client_id="owner", client_name="owner")
+        ui_hdrs = {
+            HTTP_CALLER_HEADER: hdr,
+            HTTP_CALLER_SIGNATURE_HEADER: sig,
+            "X-Forwarded-Prefix": "/admin/m/gmail",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "zos.example.com",
+        }
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=ui_app), base_url="http://gmail.local"
+        ) as ui:
+            # 1. Empty store -> /healthz reports not_connected
+            h0 = await ui.get("/healthz")
+            assert h0.status_code == 200
+            assert h0.json()["connection"]["status"] == "not_connected"
+
+            # 2. Seed connected token -> /healthz reports connected
+            await store.save_tokens(
+                account="owner@example.com",
+                scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+                access_token="at-old",
+                refresh_token="rt-old",
+                expires_in=0,
+            )
+            h1 = await ui.get("/healthz")
+            assert h1.status_code == 200
+            assert h1.json()["connection"]["status"] == "connected"
+
+            # 3. Refresh hits invalid_grant -> row preserved, marked needs_reauth
+            import pytest
+
+            from zos_google.oauth import GoogleNotConnectedError
+
+            with pytest.raises(GoogleNotConnectedError, match="/admin/m/gmail"):
+                await gclient.get_access_token(force_refresh=True)
+
+            # Row MUST still exist in google_credentials (not deleted!)
+            async with store.pool.connection() as conn:
+                db_row = await (
+                    await conn.execute(
+                        "SELECT account, status, reauth_error, reauth_failed_at FROM google_credentials WHERE id = 'primary'"
+                    )
+                ).fetchone()
+                assert db_row is not None
+                assert db_row["account"] == "owner@example.com"
+                assert db_row["status"] == "needs_reauth"
+                assert db_row["reauth_error"] == "invalid_grant"
+                assert db_row["reauth_failed_at"] is not None
+
+            # /healthz reports needs_reauth with error code (and never leaks tokens or email)
+            h2 = await ui.get("/healthz")
+            assert h2.status_code == 200
+            h2_json = h2.json()
+            assert h2_json["connection"]["status"] == "needs_reauth"
+            assert "invalid_grant" in h2_json["connection"].get("detail", "")
+            assert "rt-old" not in h2.text and "at-old" not in h2.text and "owner@example.com" not in h2.text
+
+            # UI shows Needs re-auth badge, exact reason message, and preserves account
+            r_page = await ui.get("/", headers=ui_hdrs)
+            assert r_page.status_code == 200
+            assert "Needs re-auth" in r_page.text
+            assert "Google revoked or expired the token" in r_page.text
+            assert "invalid_grant" in r_page.text
+            assert "owner@example.com" in r_page.text
+            assert "Reconnect Gmail" in r_page.text
+            assert "rt-old" not in r_page.text and "at-old" not in r_page.text
+
+            # Reconnect flow clears needs_reauth back to connected
+            csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', r_page.text).group(1)
+            cookie_hdrs = {**ui_hdrs, "Cookie": f"google_csrf={csrf}"}
+            r_conn = await ui.post(
+                "/connect",
+                headers=cookie_hdrs,
+                data={"csrf_token": csrf},
+                follow_redirects=False,
+            )
+            assert r_conn.status_code == 302
+            qs = parse_qs(urlparse(r_conn.headers["location"]).query)
+            assert qs.get("access_type") == ["offline"]
+            assert qs.get("prompt") == ["consent"]
+
+            r_cb = await ui.get(
+                "/callback",
+                headers=cookie_hdrs,
+                params={"code": "new-code", "state": qs["state"][0]},
+                follow_redirects=False,
+            )
+            assert r_cb.status_code == 303
+            assert "notice=" in r_cb.headers["location"]
+
+            st_ok = await store.get_connection_status()
+            assert st_ok["status"] == "connected"
+            assert st_ok["connected"] is True
+            assert st_ok["reauth_error"] is None
+            assert st_ok["reauth_failed_at"] is None
+            h3 = await ui.get("/healthz")
+            assert h3.json()["connection"]["status"] == "connected"
+
+
+async def test_zgo1_rotated_refresh_token_is_persisted() -> None:
+    """When Google returns a rotated refresh_token during refresh, it is persisted and used next time."""
+    seen_refresh_tokens: list[str] = []
+
+    def fake_google(request: httpx.Request) -> httpx.Response:
+        body = parse_qs(request.content.decode("utf-8"))
+        rt = body.get("refresh_token", [""])[0]
+        seen_refresh_tokens.append(rt)
+        if rt == "rt-initial":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "at-rotated-1",
+                    "refresh_token": "rt-rotated-2",
+                    "expires_in": 3600,
+                },
+            )
+        if rt == "rt-rotated-2":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "at-after-rotation",
+                    "expires_in": 3600,
+                },
+            )
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    transport = httpx.MockTransport(fake_google)
+
+    async with _temp_store("gmail") as store:
+        await store.save_tokens(
+            account="owner@example.com",
+            scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+            access_token="at-0",
+            refresh_token="rt-initial",
+            expires_in=0,
+        )
+        gclient = GoogleClient(
+            store,
+            service="gmail",
+            client_id="cid-rot",
+            client_secret="csec-rot",
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        )
+
+        tok1 = await gclient.get_access_token(force_refresh=True)
+        assert tok1 == "at-rotated-1"
+        stored = await store.load_tokens()
+        assert stored is not None
+        assert stored["refresh_token"] == "rt-rotated-2"
+
+        # Subsequent refresh MUST present the newly rotated refresh token
+        tok2 = await gclient.get_access_token(force_refresh=True)
+        assert tok2 == "at-after-rotation"
+        assert seen_refresh_tokens == ["rt-initial", "rt-rotated-2"]
+
+
+async def test_zgo1_prompt_consent_first_connect_vs_valid_reconnect() -> None:
+    """access_type=offline is always sent; prompt=consent only when no valid refresh token is stored."""
+
+    def fake_google(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith("https://oauth2.googleapis.com/token"):
+            # Simulate reconnect where Google omits refresh_token because prompt=consent was omitted
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "at-reconnected-no-rt",
+                    "expires_in": 3600,
+                    "scope": "https://www.googleapis.com/auth/calendar.events",
+                },
+            )
+        if url.startswith("https://www.googleapis.com/calendar/v3/users/me/calendarList/primary"):
+            return httpx.Response(200, json={"id": "owner@example.com"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(fake_google)
+
+    async with _temp_store("gcal") as store:
+        gclient = GoogleClient(
+            store,
+            service="gcal",
+            client_id="cid-prompt",
+            client_secret="csec-prompt",
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        )
+        cal_svc = GoogleCalendarService(gclient)
+        ui_app = create_ui_app(gclient, service="gcal", module_secret=SECRET, calendar_service=cal_svc)
+        hdr, sig = sign_http_caller(SECRET, principal_id="p-1", client_id="owner", client_name="owner")
+        ui_hdrs = {
+            HTTP_CALLER_HEADER: hdr,
+            HTTP_CALLER_SIGNATURE_HEADER: sig,
+            "X-Forwarded-Prefix": "/admin/m/gcal",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "zos.example.com",
+        }
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=ui_app), base_url="http://gcal.local"
+        ) as ui:
+            r0 = await ui.get("/", headers=ui_hdrs)
+            csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', r0.text).group(1)
+            cookie_hdrs = {**ui_hdrs, "Cookie": f"google_csrf={csrf}"}
+
+            # 1. First connect (no stored token): access_type=offline AND prompt=consent
+            r_first = await ui.post(
+                "/connect", headers=cookie_hdrs, data={"csrf_token": csrf}, follow_redirects=False
+            )
+            assert r_first.status_code == 302
+            qs_first = parse_qs(urlparse(r_first.headers["location"]).query)
+            assert qs_first.get("access_type") == ["offline"]
+            assert qs_first.get("prompt") == ["consent"]
+
+            # 2. Already connected with valid refresh token -> access_type=offline, NO prompt=consent
+            await store.save_tokens(
+                account="owner@example.com",
+                scopes=["https://www.googleapis.com/auth/calendar.events"],
+                access_token="at-valid",
+                refresh_token="rt-existing-valid",
+                expires_in=3600,
+            )
+            r_re = await ui.post(
+                "/connect", headers=cookie_hdrs, data={"csrf_token": csrf}, follow_redirects=False
+            )
+            assert r_re.status_code == 302
+            qs_re = parse_qs(urlparse(r_re.headers["location"]).query)
+            assert qs_re.get("access_type") == ["offline"]
+            assert "prompt" not in qs_re
+
+            # Callback without refresh_token reuses existing valid refresh_token
+            r_cb = await ui.get(
+                "/callback",
+                headers=cookie_hdrs,
+                params={"code": "code-no-rt", "state": qs_re["state"][0]},
+                follow_redirects=False,
+            )
+            assert r_cb.status_code == 303
+            assert "notice=" in r_cb.headers["location"]
+            stored = await store.load_tokens()
+            assert stored is not None
+            assert stored["refresh_token"] == "rt-existing-valid"
+            assert stored["access_token"] == "at-reconnected-no-rt"
+
+            # 3. After needs_reauth -> prompt=consent MUST be included again
+            await store.mark_needs_reauth(error_code="unauthorized_client")
+            r_reauth = await ui.post(
+                "/connect", headers=cookie_hdrs, data={"csrf_token": csrf}, follow_redirects=False
+            )
+            assert r_reauth.status_code == 302
+            qs_reauth = parse_qs(urlparse(r_reauth.headers["location"]).query)
+            assert qs_reauth.get("access_type") == ["offline"]
+            assert qs_reauth.get("prompt") == ["consent"]
+            # And gcal /healthz also reports needs_reauth
+            h_gcal = await ui.get("/healthz")
+            assert h_gcal.json()["connection"]["status"] == "needs_reauth"
+            assert "unauthorized_client" in h_gcal.json()["connection"].get("detail", "")

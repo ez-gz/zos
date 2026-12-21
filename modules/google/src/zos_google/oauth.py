@@ -93,16 +93,23 @@ class GoogleClient:
             return self._http_client_factory()
         return httpx.AsyncClient(timeout=timeout)
 
-    def build_authorize_url(self, *, redirect_uri: str, state: str) -> str:
+    def build_authorize_url(
+        self,
+        *,
+        redirect_uri: str,
+        state: str,
+        prompt_consent: bool = True,
+    ) -> str:
         params = {
             "client_id": self.client_id,
             "redirect_uri": redirect_uri,
             "response_type": "code",
             "scope": " ".join(self.scopes),
             "access_type": "offline",
-            "prompt": "consent",
             "state": state,
         }
+        if prompt_consent:
+            params["prompt"] = "consent"
         return f"{self.auth_url}?{urlencode(params)}"
 
     async def exchange_code(self, *, code: str, redirect_uri: str) -> dict[str, Any]:
@@ -128,7 +135,7 @@ class GoogleClient:
 
             access_token = str(data.get("access_token") or "")
             refresh_token = str(data.get("refresh_token") or "")
-            if not refresh_token and existing is not None:
+            if not refresh_token and existing is not None and existing.get("status") == "connected":
                 refresh_token = str(existing.get("refresh_token") or "")
             expires_in = int(data.get("expires_in", 3600))
             scopes = sorted(str(data.get("scope") or "").split()) or list(self.scopes)
@@ -177,6 +184,12 @@ class GoogleClient:
             raise GoogleNotConnectedError(
                 f"Google ({self.service}) is not connected. Connect at /admin/m/{self.service}."
             )
+        if rec.get("status") == "needs_reauth":
+            err_code = rec.get("reauth_error") or "invalid_grant"
+            raise GoogleNotConnectedError(
+                f"Google ({self.service}) needs re-auth ({err_code}). "
+                f"Reconnect at /admin/m/{self.service}."
+            )
 
         now = datetime.now(UTC)
         exp = rec.get("access_expires_at")
@@ -194,6 +207,12 @@ class GoogleClient:
             if rec2 is None or not rec2.get("refresh_token"):
                 raise GoogleNotConnectedError(
                     f"Google ({self.service}) is not connected. Connect at /admin/m/{self.service}."
+                )
+            if rec2.get("status") == "needs_reauth":
+                err_code = rec2.get("reauth_error") or "invalid_grant"
+                raise GoogleNotConnectedError(
+                    f"Google ({self.service}) needs re-auth ({err_code}). "
+                    f"Reconnect at /admin/m/{self.service}."
                 )
             exp2 = rec2.get("access_expires_at")
             if (
@@ -219,7 +238,7 @@ class GoogleClient:
                 with contextlib.suppress(Exception):
                     err_code = str(resp.json().get("error") or "")
                 if err_code in ("invalid_grant", "unauthorized_client"):
-                    await self.store.delete_tokens()
+                    await self.store.mark_needs_reauth(error_code=err_code)
                     raise GoogleNotConnectedError(
                         f"Google ({self.service}) refresh token revoked ({err_code}). "
                         f"Reconnect at /admin/m/{self.service}."

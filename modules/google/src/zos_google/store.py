@@ -44,6 +44,17 @@ MIGRATIONS: list[tuple[str, str]] = [
         );
         """,
     ),
+    (
+        "0002_needs_reauth",
+        """
+        ALTER TABLE google_credentials
+            ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'connected';
+        ALTER TABLE google_credentials
+            ADD COLUMN IF NOT EXISTS reauth_error TEXT NULL;
+        ALTER TABLE google_credentials
+            ADD COLUMN IF NOT EXISTS reauth_failed_at TIMESTAMPTZ NULL;
+        """,
+    ),
 ]
 
 
@@ -177,17 +188,40 @@ class GoogleTokenStore:
         async with self.pool.connection() as conn, conn.transaction():
             await conn.execute(
                 """
-                INSERT INTO google_credentials (id, account, scopes, ciphertext, nonce, access_expires_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, now())
+                INSERT INTO google_credentials (
+                    id, account, scopes, ciphertext, nonce, access_expires_at,
+                    status, reauth_error, reauth_failed_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, 'connected', NULL, NULL, now())
                 ON CONFLICT (id) DO UPDATE SET
                     account = EXCLUDED.account,
                     scopes = EXCLUDED.scopes,
                     ciphertext = EXCLUDED.ciphertext,
                     nonce = EXCLUDED.nonce,
                     access_expires_at = EXCLUDED.access_expires_at,
+                    status = 'connected',
+                    reauth_error = NULL,
+                    reauth_failed_at = NULL,
                     updated_at = now()
                 """,
                 (CREDENTIAL_ROW_ID, account, list(scopes), ciphertext, nonce, expires_at),
+            )
+
+    async def mark_needs_reauth(self, *, error_code: str) -> None:
+        """Mark the stored credential as needing re-auth without deleting the row or leaking tokens."""
+        cleaned = "".join(ch for ch in str(error_code or "") if 33 <= ord(ch) <= 126)[:64]
+        code = cleaned or "invalid_grant"
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                """
+                UPDATE google_credentials
+                SET status = 'needs_reauth',
+                    reauth_error = %s,
+                    reauth_failed_at = now(),
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                (code, CREDENTIAL_ROW_ID),
             )
 
     async def load_tokens(self) -> dict[str, Any] | None:
@@ -195,7 +229,8 @@ class GoogleTokenStore:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
                 """
-                SELECT account, scopes, ciphertext, nonce, access_expires_at, updated_at
+                SELECT account, scopes, ciphertext, nonce, access_expires_at, updated_at,
+                       status, reauth_error, reauth_failed_at
                 FROM google_credentials
                 WHERE id = %s
                 """,
@@ -212,14 +247,18 @@ class GoogleTokenStore:
             "refresh_token": str(payload.get("refresh_token") or ""),
             "access_expires_at": row["access_expires_at"],
             "updated_at": row["updated_at"],
+            "status": str(row["status"] or "connected"),
+            "reauth_error": str(row["reauth_error"]) if row["reauth_error"] else None,
+            "reauth_failed_at": row["reauth_failed_at"],
         }
 
     async def get_connection_status(self) -> dict[str, Any]:
-        """Return non-secret connection status metadata safe for the owner UI."""
+        """Return non-secret connection status metadata safe for the owner UI and /healthz."""
         async with self.pool.connection() as conn:
             cur = await conn.execute(
                 """
-                SELECT account, scopes, access_expires_at, updated_at
+                SELECT account, scopes, access_expires_at, updated_at,
+                       status, reauth_error, reauth_failed_at
                 FROM google_credentials
                 WHERE id = %s
                 """,
@@ -228,16 +267,30 @@ class GoogleTokenStore:
             row = await cur.fetchone()
         if row is None:
             return {
+                "status": "not_connected",
                 "connected": False,
+                "needs_reauth": False,
                 "account": None,
                 "scopes": [],
                 "updated_at": None,
+                "reauth_error": None,
+                "reauth_failed_at": None,
             }
+        raw_status = str(row["status"] or "connected")
+        needs_reauth = raw_status == "needs_reauth"
         return {
-            "connected": True,
+            "status": "needs_reauth" if needs_reauth else "connected",
+            "connected": not needs_reauth,
+            "needs_reauth": needs_reauth,
             "account": str(row["account"]),
             "scopes": list(row["scopes"] or []),
             "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+            "reauth_error": str(row["reauth_error"]) if needs_reauth and row["reauth_error"] else None,
+            "reauth_failed_at": (
+                row["reauth_failed_at"].isoformat()
+                if needs_reauth and row["reauth_failed_at"]
+                else None
+            ),
         }
 
     async def delete_tokens(self) -> None:
