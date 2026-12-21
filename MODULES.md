@@ -137,6 +137,7 @@ When `ui_port` is declared, ZOS reverse-proxies `/admin/m/<slug>` and `/admin/m/
   - Verify `X-ZOS-Caller` + `X-ZOS-Caller-Signature` on every UI request (except `/healthz`); return `403` otherwise.
   - Prefix all generated links, form actions, redirects, and CSRF cookie paths with `X-Forwarded-Prefix`.
   - Escape all untrusted content and enforce CSRF on mutating `POST` forms using the module's own cookie (e.g. `inbox_csrf`).
+  - **Optional connection status hook (`/healthz`):** Modules that maintain an external connection (such as OAuth to a third-party service) may include an optional `"connection": {"status": "connected" | "not_connected" | "needs_reauth", "detail": "..."}` object in their unauthenticated `GET /healthz` JSON response (never include tokens, secrets, or account emails). The `/admin` Overview Apps grid probes `/healthz` for online UI modules and renders green (`connected`), grey `Not connected` (`not_connected`), or red `Needs re-auth` (`needs_reauth`); modules omitting `"connection"` keep their standard online/offline status dot.
 - **Response rewriting by ZOS:** `Location` headers targeting `/` or the module origin are rewritten under `/admin/m/<slug>`. Module `Set-Cookie` headers are scoped to `Path=/admin/m/<slug>`, and any cookie named like `zos_admin*` is dropped.
 - **Trust model:** Module UIs are served same-origin with `/admin` (WordPress-plugin model), which is why only catalog-pinned manifests may be installed.
 

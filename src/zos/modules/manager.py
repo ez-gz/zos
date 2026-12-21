@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
 
+import httpx
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
@@ -31,6 +32,47 @@ from zos.router.naming import BUILTIN_PROVIDER_SLUGS, validate_upstream_slug
 from zos.vault import CredentialStore, CredentialVault
 
 logger = logging.getLogger(__name__)
+
+MODULE_CONNECTION_STATUSES = frozenset({"connected", "not_connected", "needs_reauth"})
+
+
+def _sanitize_status_detail(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = "".join(ch for ch in raw if ord(ch) >= 32 and ord(ch) != 127).strip()
+    if not cleaned:
+        return None
+    return cleaned[:120]
+
+
+async def probe_module_connection_status(
+    ui_url: str,
+    *,
+    client: httpx.AsyncClient,
+) -> tuple[str | None, str | None]:
+    """Read optional `connection: {status, detail}` from a module UI's `/healthz` endpoint.
+
+    Returns `(None, None)` when the module does not report connection status or on any error,
+    preserving existing online/offline behavior for modules without external connections.
+    """
+    target = f"{ui_url.rstrip('/')}/healthz"
+    try:
+        resp = await client.get(target)
+        if resp.status_code != 200:
+            return None, None
+        data = resp.json()
+    except Exception:
+        return None, None
+
+    if not isinstance(data, dict):
+        return None, None
+    conn = data.get("connection")
+    if not isinstance(conn, dict):
+        return None, None
+    status = conn.get("status")
+    if not isinstance(status, str) or status not in MODULE_CONNECTION_STATUSES:
+        return None, None
+    return status, _sanitize_status_detail(conn.get("detail"))
 
 
 def validate_module_url(url: str) -> str:
@@ -131,6 +173,33 @@ class ModuleManager:
                 row["host_state"] = h_status.state
             items.append(row)
         return items
+
+    async def probe_ui_connection_statuses(
+        self,
+        modules: list[dict[str, Any]],
+        *,
+        timeout_s: float = 1.5,
+    ) -> dict[str, tuple[str | None, str | None]]:
+        """Concurrently probe `/healthz` for online UI modules to read optional connection status."""
+        targets = [
+            (str(m["slug"]), str(m["ui_url"]))
+            for m in modules
+            if m.get("online") and m.get("ui_url")
+        ]
+        if not targets:
+            return {}
+        async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False) as client:
+            results = await asyncio.gather(
+                *(probe_module_connection_status(ui_url, client=client) for _slug, ui_url in targets),
+                return_exceptions=True,
+            )
+        out: dict[str, tuple[str | None, str | None]] = {}
+        for (slug, _ui_url), res in zip(targets, results, strict=True):
+            if isinstance(res, tuple):
+                out[slug] = res
+            else:
+                out[slug] = (None, None)
+        return out
 
     async def _connect_with_retry(self, slug: str, *, attempts: int = 20, delay_s: float = 0.5) -> None:
         if self.upstream_manager is None:

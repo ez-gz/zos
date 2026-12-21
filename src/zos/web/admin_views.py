@@ -127,6 +127,32 @@ def _table(headers: list[str | tuple[str, str]], rows: list[str], *, empty: str,
 # ---------------------------------------------------------------------------
 
 
+def _app_nav_dot(m: dict[str, Any]) -> str:
+    if not m.get("online", True):
+        return '<span class="dot" title="offline"></span>'
+    conn = m.get("connection_status")
+    if conn == "needs_reauth":
+        return '<span class="dot err" title="Needs re-auth"></span>'
+    if conn == "not_connected":
+        return '<span class="dot" title="Not connected"></span>'
+    return ""
+
+
+def _app_tile_status(m: dict[str, Any]) -> str:
+    if not m.get("online", True):
+        return '<span class="dot" title="Offline"></span>'
+    conn = m.get("connection_status")
+    if conn == "needs_reauth":
+        detail = str(m.get("connection_detail") or "").strip()
+        title_attr = f' title="{_e(detail)}"' if detail else ""
+        return f'<span class="badge badge-err"{title_attr}>Needs re-auth</span>'
+    if conn == "not_connected":
+        return _badge("Not connected", "muted")
+    if conn == "connected":
+        return '<span class="dot on" title="Connected"></span>'
+    return '<span class="dot on"></span>'
+
+
 def _layout(
     *,
     title: str,
@@ -169,7 +195,7 @@ def _layout(
                     (
                         f"m:{m['slug']}" if "slug" in m else "",
                         _e(m["href"]),
-                        _e(m["title"]) + ("" if m.get("online", True) else '<span class="dot" title="offline"></span>'),
+                        _e(m["title"]) + _app_nav_dot(m),
                     )
                     for m in ui_modules
                 ],
@@ -286,7 +312,7 @@ def render_overview_page(
         tiles = "".join(
             f'<a class="tile" href="{_e(m["href"])}"><div class="tile-head">'
             f'<span class="name">{_e(m["title"])}</span>'
-            f'<span class="aside"><span class="dot{" on" if m.get("online", True) else ""}"></span></span>'
+            f'<span class="aside">{_app_tile_status(m)}</span>'
             f'</div><span class="sub mono">{_e(m["href"])}</span></a>'
             for m in ui_modules
         )

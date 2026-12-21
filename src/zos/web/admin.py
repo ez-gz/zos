@@ -183,29 +183,46 @@ def create_admin_routes(
         auth.clear_cookie(resp)
         return resp
 
-    async def _ui_modules() -> list[dict[str, Any]]:
+    async def _ui_modules(*, probe_connection: bool = False) -> list[dict[str, Any]]:
         try:
             all_mods = await modules.list_modules()
         except Exception:
             return []
-        return [
-            {
-                "slug": str(m["slug"]),
-                "title": str(m.get("ui_title") or m["slug"]),
-                "href": f"/admin/m/{m['slug']}/",
-                "online": bool(m.get("online", False)),
-            }
+        visible = [
+            m
             for m in all_mods
             if m.get("ui_url") and m.get("disabled_at") is None and m.get("status") != "disabled"
         ]
+        probed: dict[str, tuple[str | None, str | None]] = {}
+        if probe_connection and visible:
+            try:
+                probed = await modules.probe_ui_connection_statuses(visible)
+            except Exception:
+                probed = {}
+        out: list[dict[str, Any]] = []
+        for m in visible:
+            slug = str(m["slug"])
+            conn_status, conn_detail = probed.get(slug, (None, None))
+            out.append(
+                {
+                    "slug": slug,
+                    "title": str(m.get("ui_title") or slug),
+                    "href": f"/admin/m/{slug}/",
+                    "online": bool(m.get("online", False)),
+                    "connection_status": conn_status,
+                    "connection_detail": conn_detail,
+                }
+            )
+        return out
 
-    async def _nav() -> dict[str, Any]:
+    async def _nav(*, ui_modules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Sidebar context shared by every admin page: module apps and pending approvals."""
         try:
             pending = await approvals.count_pending()
         except Exception:
             pending = 0
-        return {"ui_modules": await _ui_modules(), "pending": pending}
+        mods = ui_modules if ui_modules is not None else await _ui_modules()
+        return {"ui_modules": mods, "pending": pending}
 
     async def overview_page(request: Request) -> Response:
         session = _require_session(request)
@@ -213,12 +230,12 @@ def create_admin_routes(
             return _redirect("/admin/login")
         await approvals.sweep_expired()
         overview = await service.get_overview(registry, sessions)
-        ui_mods = await _ui_modules()
+        ui_mods = await _ui_modules(probe_connection=True)
         return _html(
             render_overview_page(
                 overview=overview,
                 csrf_token=session.csrf_token,
-                nav=await _nav(),
+                nav=await _nav(ui_modules=ui_mods),
                 ui_modules=ui_mods,
             )
         )

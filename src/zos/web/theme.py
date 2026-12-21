@@ -244,6 +244,7 @@ ADMIN_CSS = """
 .nav a.active { color: var(--fg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), 0 1px 0 rgba(0,0,0,.03); }
 .nav .count { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .nav .dot { margin-left: auto; width: 6px; height: 6px; box-shadow: none; }
+.dot.err { background: var(--err); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) 18%, transparent); }
 .side-foot { grid-column: 2; grid-row: 1; }
 .side-foot form { display: block; }
 .side-foot button { color: var(--muted); }
