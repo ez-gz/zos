@@ -1,4 +1,4 @@
-"""Shared entrypoint for `gmail` and `gcal` ZOS modules (selected via `ZOS_MODULE_SLUG`)."""
+"""Shared entrypoint for `gmail`, `gcal`, and `gdrive` ZOS modules (selected via `ZOS_MODULE_SLUG`)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import os
 import uvicorn
 
 from zos_google.calendar import GoogleCalendarService
+from zos_google.drive import GoogleDriveService
 from zos_google.gmail import GmailService
 from zos_google.mcp_server import create_mcp_app
 from zos_google.oauth import DEFAULT_GCAL_MCP_URL, GoogleClient
@@ -23,9 +24,9 @@ async def _serve() -> None:
         os.environ.get("GOOGLE_SERVICE", "").strip().lower()
         or os.environ.get("ZOS_MODULE_SLUG", "").strip().lower()
     )
-    if service not in ("gmail", "gcal"):
+    if service not in ("gmail", "gcal", "gdrive"):
         raise RuntimeError(
-            f"ZOS_MODULE_SLUG or GOOGLE_SERVICE must be 'gmail' or 'gcal', got {service!r}"
+            f"ZOS_MODULE_SLUG or GOOGLE_SERVICE must be 'gmail', 'gcal', or 'gdrive', got {service!r}"
         )
 
     database_url = os.environ.get("ZOS_MODULE_DATABASE_URL", "").strip()
@@ -57,8 +58,11 @@ async def _serve() -> None:
             client_secret=client_secret,
         )
         cal_service: GoogleCalendarService | None = None
+        handler: GmailService | GoogleCalendarService | GoogleDriveService
         if service == "gmail":
-            handler: GmailService | GoogleCalendarService = GmailService(client)
+            handler = GmailService(client)
+        elif service == "gdrive":
+            handler = GoogleDriveService(client)
         else:
             cal_service = GoogleCalendarService(
                 client,

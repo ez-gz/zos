@@ -1,4 +1,4 @@
-"""Streamable-HTTP MCP server for ZOS Google modules (`gmail` or `gcal`)."""
+"""Streamable-HTTP MCP server for ZOS Google modules (`gmail`, `gcal`, or `gdrive`)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def create_mcp_app(
     module_secret: str,
     mcp_path: str = "/mcp",
 ) -> Starlette:
-    """Create the Starlette ASGI app serving Streamable-HTTP MCP for `gmail` or `gcal`."""
+    """Create the Starlette ASGI app serving Streamable-HTTP MCP for `gmail`, `gcal`, or `gdrive`."""
 
     async def on_list_tools(rctx: Any, params: Any) -> types.ListToolsResult:
         return types.ListToolsResult(tools=await handler.list_tools())

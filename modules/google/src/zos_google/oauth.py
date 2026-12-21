@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -17,6 +18,8 @@ GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 GCAL_API_BASE = "https://www.googleapis.com/calendar/v3"
+GDRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
+GDRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 DEFAULT_GCAL_MCP_URL = "https://calendarmcp.googleapis.com/mcp/v1"
 
 SERVICE_SCOPES: dict[str, tuple[str, ...]] = {
@@ -29,6 +32,10 @@ SERVICE_SCOPES: dict[str, tuple[str, ...]] = {
         "https://www.googleapis.com/auth/calendar.events.freebusy",
         "https://www.googleapis.com/auth/calendar.events.readonly",
         "https://www.googleapis.com/auth/calendar.events",
+    ),
+    "gdrive": (
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.file",
     ),
 }
 
@@ -61,6 +68,8 @@ class GoogleClient:
         token_url: str = GOOGLE_TOKEN_URL,
         gmail_api_base: str = GMAIL_API_BASE,
         gcal_api_base: str = GCAL_API_BASE,
+        gdrive_api_base: str = GDRIVE_API_BASE,
+        gdrive_upload_base: str = GDRIVE_UPLOAD_BASE,
         http_client_factory: Callable[[], httpx.AsyncClient] | None = None,
         backoff_base_s: float = 0.5,
         max_retries: int = 3,
@@ -75,6 +84,8 @@ class GoogleClient:
         self.token_url = token_url
         self.gmail_api_base = gmail_api_base.rstrip("/")
         self.gcal_api_base = gcal_api_base.rstrip("/")
+        self.gdrive_api_base = gdrive_api_base.rstrip("/")
+        self.gdrive_upload_base = gdrive_upload_base.rstrip("/")
         self._http_client_factory = http_client_factory
         self.backoff_base_s = backoff_base_s
         self.max_retries = max_retries
@@ -164,6 +175,17 @@ class GoogleClient:
                     email = str(prof.json().get("emailAddress") or "").strip()
                     if email:
                         return email
+            elif self.service == "gdrive":
+                about = await client.get(
+                    f"{self.gdrive_api_base}/about",
+                    params={"fields": "user(emailAddress,displayName)"},
+                    headers=headers,
+                )
+                if about.status_code == 200:
+                    user = about.json().get("user") or {}
+                    label = str(user.get("emailAddress") or user.get("displayName") or "").strip()
+                    if label:
+                        return label
             else:
                 cal = await client.get(
                     f"{self.gcal_api_base}/users/me/calendarList/primary",
@@ -309,5 +331,75 @@ class GoogleClient:
                 except Exception:
                     pass
                 raise GoogleAPIError(resp.status_code, err_msg)
+
+        raise GoogleAPIError(429, "Google API rate limit retries exhausted")
+
+    async def api_request_bytes(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | list[tuple[str, str]] | None = None,
+        content: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        max_bytes: int | None = None,
+    ) -> tuple[bytes, bool]:
+        """Execute an authenticated Google REST request returning raw bytes and truncation flag."""
+        access_token = await self.get_access_token()
+        refreshed_after_401 = False
+
+        async with self._http(timeout=30.0) as client:
+            for attempt in range(self.max_retries + 1):
+                req_headers = {"Authorization": f"Bearer {access_token}"}
+                if headers:
+                    req_headers.update(headers)
+
+                async with client.stream(
+                    method,
+                    url,
+                    params=params,
+                    content=content,
+                    headers=req_headers,
+                ) as resp:
+                    if resp.status_code == 401 and not refreshed_after_401:
+                        refreshed_after_401 = True
+                        access_token = await self.get_access_token(force_refresh=True)
+                        continue
+
+                    if resp.status_code in (429, 503) and attempt < self.max_retries:
+                        retry_after = resp.headers.get("Retry-After")
+                        if retry_after and retry_after.isdigit():
+                            delay = min(float(retry_after), 10.0)
+                        else:
+                            delay = self.backoff_base_s * (2**attempt)
+                        await asyncio.sleep(delay)
+                        continue
+
+                    if resp.status_code == 204:
+                        return b"", False
+
+                    if 200 <= resp.status_code < 300:
+                        if max_bytes is None:
+                            return await resp.aread(), False
+                        buf = bytearray()
+                        truncated = False
+                        async for chunk in resp.aiter_bytes():
+                            remaining = max_bytes - len(buf)
+                            if len(chunk) > remaining:
+                                buf.extend(chunk[:remaining])
+                                truncated = True
+                                break
+                            buf.extend(chunk)
+                        return bytes(buf), truncated
+
+                    raw_err = await resp.aread()
+                    err_msg = f"Google API {method} {url} failed with status {resp.status_code}"
+                    with contextlib.suppress(Exception):
+                        err_json = json.loads(raw_err.decode("utf-8", errors="replace"))
+                        if isinstance(err_json, dict) and "error" in err_json:
+                            detail = err_json["error"]
+                            if isinstance(detail, dict) and detail.get("message"):
+                                err_msg = f"{err_msg}: {detail['message']}"
+                    raise GoogleAPIError(resp.status_code, err_msg)
 
         raise GoogleAPIError(429, "Google API rate limit retries exhausted")

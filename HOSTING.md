@@ -96,7 +96,7 @@ SSH into the server and run `deploy/install.sh` pinned to the release tag (`v3.4
 
 1. Ensures Docker Engine and the Docker Compose plugin are installed on Ubuntu 24.04 (reuses preinstalled Docker on exe.dev).
 2. Clones `https://github.com/ez-gz/zos.git` into `/opt/zos` at `--ref` (or copies from `--local-source <path>` for offline/rehearsal installs).
-   - **Prebuilt digest-pinned images (optional):** Set `ZOS_IMAGE_CORE` (e.g. `ghcr.io/ez-gz/zos@sha256:<64-hex>`) and optionally per-module `ZOS_IMAGE_<SLUG>` (`MEMORY`, `INBOX`, `GMAIL`, `GCAL`, `TASKS`, `FILES`, `EXCALIDRAW`, `APPS`, `ghcr.io/ez-gz/zos-<slug>@sha256:<64-hex>`) before running `install.sh` to pull published GHCR images by digest instead of building from source.
+   - **Prebuilt digest-pinned images (optional):** Set `ZOS_IMAGE_CORE` (e.g. `ghcr.io/ez-gz/zos@sha256:<64-hex>`) and optionally per-module `ZOS_IMAGE_<SLUG>` (`MEMORY`, `INBOX`, `GMAIL`, `GCAL`, `GDRIVE`, `TASKS`, `FILES`, `EXCALIDRAW`, `APPS`, `ghcr.io/ez-gz/zos-<slug>@sha256:<64-hex>`) before running `install.sh` to pull published GHCR images by digest instead of building from source (`GMAIL`, `GCAL`, and `GDRIVE` all use `ghcr.io/ez-gz/zos-google@sha256:<64-hex>`).
 3. Generates strong random secrets (`POSTGRES_PASSWORD`, `ZOS_DB_PASSWORD`, `ZOS_SECRET_KEY`, `ZOS_BACKUP_KEY`) into `/opt/zos/.env` (`chmod 600`) without ever printing them.
 4. Starts Postgres 17, provisions the restricted non-superuser `zos_app` role (`CREATEROLE`, `NOSUPERUSER`) and shared `extensions` schema (`pg_trgm`), starts ZOS + your chosen edge (`edge-filter`, Caddy, or `cloudflared`), runs `zos init`, and installs the `memory` and `inbox` modules.
 5. Enables the nightly encrypted backup systemd timer (`zos-backup.timer` → `/var/backups/zos`).
@@ -288,19 +288,21 @@ Follow the full migration and restore runbook in [TESTING.md § 11 (Moving ZOS t
 
 ---
 
-## Appendix — Optional Google Modules (`gmail` & `gcal`)
+## Appendix — Optional Google Modules (`gmail`, `gcal` & `gdrive`)
 
-Gmail and Google Calendar run as two isolated egress modules (`gmail` and `gcal`) built from the shared `modules/google` image. Each module performs its own Google OAuth flow with narrower scopes and stores its refresh token encrypted inside its own Postgres schema (`mod_gmail` / `mod_gcal`).
+Gmail, Google Calendar, and Google Drive run as isolated egress modules (`gmail`, `gcal`, and `gdrive`) built from the shared `modules/google` image. Each module performs its own Google OAuth flow with narrower scopes (`gdrive` uses `drive.readonly` + `drive.file`, never full `drive`) and stores its refresh token encrypted inside its own Postgres schema (`mod_gmail` / `mod_gcal` / `mod_gdrive`).
 
-1. **👤 Create a Google Cloud OAuth Web Client:**
-   - Open [Google Cloud Console](https://console.cloud.google.com/), create or select a project, and enable **Gmail API** and **Google Calendar API** (plus **Google Calendar MCP** if you plan to use the `mcp` backend).
-   - Under **Google Auth Platform → Audience**, choose **External** and publish (or add yourself as a Test User).
-   - Under **Clients → Create Client → Web application**, add **both** Authorized Redirect URIs (using `my-zos.exe.xyz` or `zos.<your-domain>`):
+1. **👤 Create (or update) a Google Cloud OAuth Web Client:**
+   - Open [Google Cloud Console](https://console.cloud.google.com/), create or select a project, and under **APIs & Services → Library** enable **Gmail API**, **Google Calendar API** (plus **Google Calendar MCP** if using the `mcp` backend), and **Google Drive API**.
+   - Under **Google Auth Platform → Audience**, choose **External** and set Publishing status to **In production** (apps left in Testing expire refresh tokens after 7 days; the "unverified app" warning is normal for personal use).
+   - Under **Google Auth Platform → Data Access → Add or remove scopes** (if restricting scopes on the consent screen), add the Drive scopes `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/drive.file` alongside your Gmail/Calendar scopes.
+   - Under **Clients → Create Client → Web application** (or edit your existing Web client), add the Authorized Redirect URIs (using `my-zos.exe.xyz` or `zos.<your-domain>`):
      - `https://my-zos.exe.xyz/admin/m/gmail/callback`
      - `https://my-zos.exe.xyz/admin/m/gcal/callback`
+     - `https://my-zos.exe.xyz/admin/m/gdrive/callback`
    - Copy the **Client ID** and **Client Secret**.
 2. **Install the modules:**
-   - Open **`https://my-zos.exe.xyz/admin/modules`**, click **Install** on **Gmail** and **Google Calendar**, and enter `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for each (stored encrypted in the ZOS vault).
+   - Open **`https://my-zos.exe.xyz/admin/modules`**, click **Install** on **Gmail**, **Google Calendar**, and/or **Google Drive**, and enter `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for each (stored encrypted in the ZOS vault).
    - Or install via CLI:
      ```bash
      cd /opt/zos
@@ -310,9 +312,13 @@ Gmail and Google Calendar run as two isolated egress modules (`gmail` and `gcal`
      docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
        uv run --no-sync zos module install gcal \
        --config GOOGLE_CLIENT_ID=<id> --config GOOGLE_CLIENT_SECRET=<secret>
+     docker compose --env-file .env -f deploy/docker-compose.yml exec zos \
+       uv run --no-sync zos module install gdrive \
+       --config GOOGLE_CLIENT_ID=<id> --config GOOGLE_CLIENT_SECRET=<secret>
      ```
      CLI module changes sync live to the running ZOS server via Postgres `LISTEN/NOTIFY` (no restart needed).
 3. **👤 Connect in your browser:**
    - Open `https://my-zos.exe.xyz/admin/m/gmail/` and click **Connect Gmail**.
    - Open `https://my-zos.exe.xyz/admin/m/gcal/` and click **Connect Google Calendar** (you can also switch between `api` REST v3 and `mcp` Calendar MCP backends on this page).
-   - Verify `/healthz` reports `gmail` (3 tools) and `gcal` (9 tools on `api`) online.
+   - Open `https://my-zos.exe.xyz/admin/m/gdrive/` and click **Connect Google Drive**.
+   - Verify `/healthz` reports `gmail` (3 tools), `gcal` (9 tools on `api`), and `gdrive` (4 tools) online, and confirm green status dots on `/admin`.

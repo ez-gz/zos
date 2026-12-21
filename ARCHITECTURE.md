@@ -19,7 +19,7 @@ One-page map of how ZOS fits together. Core owns control-plane concerns only and
           catalog of 20  MCP + UI    ├─ mac-mcp (satellite, macOS)
                          memory      ├─ web (isolated Chromium)
                          inbox       └─ any local stdio MCP server
-                         tasks · files · excalidraw · apps · gmail · gcal
+                         tasks · files · excalidraw · apps · gmail · gcal · gdrive
                                      (optional macOS menu bar: Daemons)
 ```
 
@@ -36,7 +36,7 @@ One-page map of how ZOS fits together. Core owns control-plane concerns only and
 | Kind | Where it runs | Auth | Reference |
 |---|---|---|---|
 | **Connector** | Vendor-hosted remote Streamable-HTTP MCP server | ZOS core (MCP OAuth / bearer / none) | [catalog/README.md](catalog/README.md) |
-| **Module** | Locked-down Docker container managed by ZOS (`CapDrop: ALL`, isolated `mod_<slug>` Postgres schema, `egress = false` by default) serving MCP + an owner UI proxied at `/admin/m/<slug>/`. Includes `memory`, `inbox`, `tasks`, `files`, `excalidraw`, **`apps`** (sandboxed agent-authored HTML/JS apps + `window.zos.db`), `gmail`, and `gcal`. | Signed `zos/caller` HMAC envelope; upstream OAuth stays inside the module | [MODULES.md](MODULES.md) |
+| **Module** | Locked-down Docker container managed by ZOS (`CapDrop: ALL`, isolated `mod_<slug>` Postgres schema, `egress = false` by default) serving MCP + an owner UI proxied at `/admin/m/<slug>/`. Includes `memory`, `inbox`, `tasks`, `files`, `excalidraw`, **`apps`** (sandboxed agent-authored HTML/JS apps + `window.zos.db`), `gmail`, `gcal`, and `gdrive`. | Signed `zos/caller` HMAC envelope; upstream OAuth stays inside the module | [MODULES.md](MODULES.md) |
 | **Device** | Any local stdio MCP server on your hardware dialing outbound to `/actuator` through the single generic bridge **`zos-device`** (`device/`). Tools appear as `<slug>_*` while online; tiers default from the server's `ToolAnnotations` (`readOnlyHint: true` → `read`, else `external`). | Per-device bearer token (`zos_a_*`, `0600` config) | [DEVICES.md](DEVICES.md) |
 
 ## 3. Client-side skills (`skills/`)

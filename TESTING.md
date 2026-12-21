@@ -45,9 +45,9 @@ From the `zos/` directory:
 
 ## 2. Google Calendar & Gmail (Modules)
 
-`gmail` and `gcal` run as standalone container modules (`catalog/modules/gmail.toml`, `catalog/modules/gcal.toml`, built from the shared `modules/google` image) with `[network] egress = true`, isolated Postgres schemas (`mod_gmail`, `mod_gcal`), and narrower per-service Google OAuth scopes.
+`gmail`, `gcal`, and `gdrive` run as standalone container modules (`catalog/modules/gmail.toml`, `catalog/modules/gcal.toml`, `catalog/modules/gdrive.toml`, built from the shared `modules/google` image) with `[network] egress = true`, isolated Postgres schemas (`mod_gmail`, `mod_gcal`, `mod_gdrive`), and narrower per-service Google OAuth scopes.
 
-See [HOSTING.md — Appendix: Optional Google Modules](HOSTING.md#appendix--optional-google-modules-gmail--gcal) for the full Google Cloud Console setup, redirect URIs (`/admin/m/gmail/callback` and `/admin/m/gcal/callback`), install commands, and live `api|mcp` backend switching on `/admin/m/gcal/`.
+See [HOSTING.md — Appendix: Optional Google Modules](HOSTING.md#appendix--optional-google-modules-gmail-gcal--gdrive) for the full Google Cloud Console setup, redirect URIs (`/admin/m/gmail/callback`, `/admin/m/gcal/callback`, and `/admin/m/gdrive/callback`), install commands, and live `api|mcp` backend switching on `/admin/m/gcal/`.
 
 ---
 

@@ -1,4 +1,4 @@
-"""Owner UI for ZOS Google modules (`/admin/m/gmail` and `/admin/m/gcal`).
+"""Owner UI for ZOS Google modules (`/admin/m/gmail`, `/admin/m/gcal`, and `/admin/m/gdrive`).
 
 Displays connection status only (never tokens or secrets), runs per-service Google OAuth
 (`/connect` -> Google -> `/callback`), allows Disconnect, and exposes the `api|mcp`
@@ -325,8 +325,12 @@ def create_ui_app(
     module_secret: str,
     calendar_service: GoogleCalendarService | None = None,
 ) -> Starlette:
-    """Create the owner UI Starlette app for `gmail` or `gcal`."""
-    title_label = "Gmail" if service == "gmail" else "Google Calendar"
+    """Create the owner UI Starlette app for `gmail`, `gcal`, or `gdrive`."""
+    title_label = {
+        "gmail": "Gmail",
+        "gcal": "Google Calendar",
+        "gdrive": "Google Drive",
+    }.get(service, service)
 
     def _verify_owner(request: Request) -> str | None:
         try:

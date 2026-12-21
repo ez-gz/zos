@@ -240,7 +240,7 @@ def test_install_script_validates_every_zos_image_var() -> None:
     validated = set(re.findall(r'^validate_digest_image\s+"(ZOS_IMAGE_[A-Z0-9_]+)"', text, flags=re.MULTILINE))
     pinned = set(re.findall(r'\(\s*"[a-z0-9_-]+"\s*,\s*"(ZOS_IMAGE_[A-Z0-9_]+)"\s*\)', text)) | {"ZOS_IMAGE_CORE"}
     assert pinned, "Expected ZOS_IMAGE_* mappings in install.sh"
-    assert {"ZOS_IMAGE_CORE", "ZOS_IMAGE_EXCALIDRAW", "ZOS_IMAGE_APPS"} <= validated
+    assert {"ZOS_IMAGE_CORE", "ZOS_IMAGE_GDRIVE", "ZOS_IMAGE_EXCALIDRAW", "ZOS_IMAGE_APPS"} <= validated
     assert pinned <= validated, f"Unvalidated ZOS_IMAGE_* vars in install.sh: {sorted(pinned - validated)}"
 
     # Exercise validate_digest_image directly against unpinned and digest-pinned values.

@@ -257,3 +257,72 @@ async def test_zgo1_probe_handles_non_json_or_unreachable_healthz(
             assert r.status_code == 200
             tile = _extract_tile_html(r.text, "/admin/m/textmod/")
             assert 'class="dot on"' in tile
+
+
+async def test_zgd1_gdrive_catalog_manifest_status_dot_on_admin_grid(db_pool: Any) -> None:
+    """Installing the checked-in `gdrive` manifest wires `/admin/m/gdrive/` onto the Apps grid
+    with the ZGO1 status hook (`not_connected` -> `connected` -> `needs_reauth`).
+    """
+    db_url = get_test_database_url()
+    await init_principal_and_space(db_pool, principal_slug="owner")
+
+    conn_state: dict[str, Any] = {"status": "not_connected"}
+
+    async def gdrive_healthz(_req: Request) -> JSONResponse:
+        return JSONResponse({"ok": True, "module": "gdrive", "service": "ui", "connection": conn_state})
+
+    gdrive_ui = Starlette(routes=[Route("/healthz", gdrive_healthz, methods=["GET"])])
+    gdrive_port = free_port()
+
+    owner_pw = "owner-zgd1-grid"
+    cfg = Settings(
+        database_url=db_url,
+        zos_base_url="http://localhost:8787",
+        zos_secret_key=generate_secret_key(),
+        zos_owner_password_hash=PasswordHasher().hash(owner_pw),
+    )
+    fake_host = _StubMultiHost(
+        {"gdrive": (f"http://127.0.0.1:{free_port()}/mcp", f"http://127.0.0.1:{gdrive_port}")}
+    )
+    app = create_app(cfg, module_host=fake_host)
+
+    async with run_asgi_server(gdrive_ui, port=gdrive_port), app.router.lifespan_context(app):
+        rt = app.state.zos
+        await rt.module_manager.install(
+            "gdrive",
+            config_values={"GOOGLE_CLIENT_ID": "cid", "GOOGLE_CLIENT_SECRET": "csec"},
+            wait_ready=False,
+        )
+        prov = rt.upstream_manager.get_provider("gdrive")
+        assert prov is not None
+        prov._last_connect_ok = True
+        prov._session = object()
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://localhost:8787",
+            follow_redirects=False,
+        ) as client:
+            assert (await client.post("/admin/login", data={"passphrase": owner_pw})).status_code == 303
+
+            # Not connected -> grey badge
+            r1 = await client.get("/admin")
+            tile1 = _extract_tile_html(r1.text, "/admin/m/gdrive/")
+            assert "Google Drive" in tile1
+            assert "Not connected" in tile1
+            assert 'class="dot on"' not in tile1
+
+            # Connected -> green dot
+            conn_state.clear()
+            conn_state["status"] = "connected"
+            r2 = await client.get("/admin")
+            tile2 = _extract_tile_html(r2.text, "/admin/m/gdrive/")
+            assert 'class="dot on"' in tile2
+
+            # Needs re-auth -> red badge
+            conn_state["status"] = "needs_reauth"
+            conn_state["detail"] = "invalid_grant"
+            r3 = await client.get("/admin")
+            tile3 = _extract_tile_html(r3.text, "/admin/m/gdrive/")
+            assert "Needs re-auth" in tile3
+            assert "badge-err" in tile3

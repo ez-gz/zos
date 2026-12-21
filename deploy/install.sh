@@ -51,6 +51,7 @@ Registry images (optional, digest-pinned <repo>@sha256:<64-hex>):
   ZOS_IMAGE_INBOX                 Pin inbox module manifest to digest image
   ZOS_IMAGE_GMAIL                 Pin gmail module manifest to digest image
   ZOS_IMAGE_GCAL                  Pin gcal module manifest to digest image
+  ZOS_IMAGE_GDRIVE                Pin gdrive module manifest to digest image
   ZOS_IMAGE_TASKS                 Pin tasks module manifest to digest image
   ZOS_IMAGE_FILES                 Pin files module manifest to digest image
   ZOS_IMAGE_EXCALIDRAW                 Pin excalidraw module manifest to digest image
@@ -232,6 +233,7 @@ validate_digest_image "ZOS_IMAGE_MEMORY" "${ZOS_IMAGE_MEMORY:-}"
 validate_digest_image "ZOS_IMAGE_INBOX" "${ZOS_IMAGE_INBOX:-}"
 validate_digest_image "ZOS_IMAGE_GMAIL" "${ZOS_IMAGE_GMAIL:-}"
 validate_digest_image "ZOS_IMAGE_GCAL" "${ZOS_IMAGE_GCAL:-}"
+validate_digest_image "ZOS_IMAGE_GDRIVE" "${ZOS_IMAGE_GDRIVE:-}"
 validate_digest_image "ZOS_IMAGE_TASKS" "${ZOS_IMAGE_TASKS:-}"
 validate_digest_image "ZOS_IMAGE_FILES" "${ZOS_IMAGE_FILES:-}"
 validate_digest_image "ZOS_IMAGE_EXCALIDRAW" "${ZOS_IMAGE_EXCALIDRAW:-}"
@@ -572,6 +574,7 @@ for slug, env_name in (
     ("inbox", "ZOS_IMAGE_INBOX"),
     ("gmail", "ZOS_IMAGE_GMAIL"),
     ("gcal", "ZOS_IMAGE_GCAL"),
+    ("gdrive", "ZOS_IMAGE_GDRIVE"),
     ("tasks", "ZOS_IMAGE_TASKS"),
     ("files", "ZOS_IMAGE_FILES"),
     ("excalidraw", "ZOS_IMAGE_EXCALIDRAW"),

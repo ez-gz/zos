@@ -1,1 +1,1 @@
-"""Standalone ZOS Google module serving either `gmail` or `gcal` from one shared image."""
+"""Standalone ZOS Google module serving `gmail`, `gcal`, or `gdrive` from one shared image."""

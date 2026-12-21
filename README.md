@@ -32,7 +32,7 @@ Most AI tools fragment your workplace: Claude Code has one memory folder, Codex 
            Connectors       Modules    Devices
           (remote MCPs,   (containers  (dial in:
            catalog of 20)  ZOS runs)    mac-mcp, web, …)
-                           memory · inbox · tasks · files · excalidraw · apps · gmail · gcal
+                           memory · inbox · tasks · files · excalidraw · apps · gmail · gcal · gdrive
 ```
 
 The core holds no domain content. Everything an agent works on reaches it as one of three kinds of upstream, and all three look the same to clients:
@@ -40,7 +40,7 @@ The core holds no domain content. Everything an agent works on reaches it as one
 | Kind | Who runs it | Who does its OAuth | Examples |
 |---|---|---|---|
 | Connector | someone else | the ZOS core (standard MCP OAuth) | Linear, Atlassian, GitHub |
-| Module | ZOS, in a locked-down container | the module itself, if needed | memory, inbox, tasks, files, excalidraw, apps, gmail, gcal |
+| Module | ZOS, in a locked-down container | the module itself, if needed | memory, inbox, tasks, files, excalidraw, apps, gmail, gcal, gdrive |
 | Device | an MCP server on your hardware that dials in | none (device token) | [`mac-mcp`](https://github.com/ez-gz/mac-mcp), `web` browser, any local stdio MCP server |
 
 ## What you get in V3
@@ -48,7 +48,7 @@ The core holds no domain content. Everything an agent works on reaches it as one
 - **Shared memory (module, installed by default):** full-text and fuzzy memory (`memory_put/get/search/list/delete`) with client authorship. The owner view at `/admin/m/memory/` lets you browse, search, and delete.
 - **Inbox (module, installed by default):** async, email-like mailboxes shared between you (`owner`), `general`, and each connected agent. The owner view at `/admin/m/inbox/` shows every mailbox.
 - **Tasks (optional module):** personal todo list for the human owner (`tasks_list/get/add/update/complete`) with a mobile-friendly Today/todo-list view at `/admin/m/tasks/` (Overdue / Today / Upcoming / No date + Done).
-- **Gmail & Google Calendar (optional modules):** `gmail_*` and `gcal_*`. Each module connects to Google from its own owner page with narrowly scoped, encrypted credentials.
+- **Gmail, Google Calendar & Google Drive (optional modules):** `gmail_*`, `gcal_*`, and `gdrive_*`. Each module connects to Google from its own owner page with narrowly scoped, encrypted credentials.
 - **Excalidraw (optional module):** shared, versioned drawings with an offline editor at `/admin/m/excalidraw/`. See [modules/excalidraw/README.md](modules/excalidraw/README.md).
 - **Files (optional module):** shared POSIX-like filesystem (`files_list/tree/stat/read/write/mkdir/move/copy/delete`, real folders, atomic folder ops, and `skills/<name>/SKILL.md` sync across machines) stored in Postgres with a mobile-friendly file manager at `/admin/m/files/`. See [modules/files/README.md](modules/files/README.md).
 - **Apps (optional module):** sandboxed personal web apps published by agents (`apps_write`, `apps_list`, `apps_get`, `apps_delete`) with an injected `window.zos.db` document store shared with `apps_data_*` tools and hosted behind owner auth at `/admin/m/apps/`. See [modules/apps/README.md](modules/apps/README.md).
@@ -119,7 +119,7 @@ For public HTTPS hosting (`--edge exe`, `caddy`, or `cloudflared`), follow [HOST
 
 ### 3. Optional add-ons
 
-- **Modules (`memory`, `inbox`, `tasks`, `files`, `excalidraw`, `apps`, `gmail`, `gcal`):** open `/admin/modules` and click **Install**, or run `zos module install <slug>`. For Gmail and Calendar, see the Google appendix in [HOSTING.md](HOSTING.md). After installing, click **Connect** on `/admin/m/gmail/` and `/admin/m/gcal/`.
+- **Modules (`memory`, `inbox`, `tasks`, `files`, `excalidraw`, `apps`, `gmail`, `gcal`, `gdrive`):** open `/admin/modules` and click **Install**, or run `zos module install <slug>`. For Gmail, Calendar, and Drive, see the Google appendix in [HOSTING.md](HOSTING.md). After installing, click **Connect** on `/admin/m/gmail/`, `/admin/m/gcal/`, and `/admin/m/gdrive/`.
 - **Remote MCP connectors:** open `/admin/upstreams` and click **Install** on any connector, or run `zos catalog list`.
 - **Devices (`zos-device` + `mac-mcp`):** add a device on `/admin/modules` ("Runs on your machine") and run `./install.sh --zos` from [`ez-gz/mac-mcp`](https://github.com/ez-gz/mac-mcp) on macOS (or `./deploy/launchd/install-web.sh` for the `web` browser device). See [DEVICES.md](DEVICES.md).
 
