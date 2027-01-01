@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
@@ -964,6 +965,79 @@ def _approval_status_badge(status: str) -> str:
     return _badge(status, kind)
 
 
+_ARG_MAX_DEPTH = 4
+_ARG_INLINE_MAX = 80
+
+
+def _arg_label(key: Any) -> str:
+    return f'<div class="arg-key"><code>{_e(key)}</code></div>'
+
+
+def _arg_scalar(value: Any) -> str:
+    if value is None:
+        return '<span class="faint">null</span>'
+    if isinstance(value, bool):
+        return _badge("true" if value else "false", "info" if value else "muted")
+    if isinstance(value, int | float):
+        return f'<code class="arg-num">{_e(value)}</code>'
+    text = str(value)
+    if text == "":
+        return '<span class="faint">empty</span>'
+    if "\n" in text or len(text) > _ARG_INLINE_MAX:
+        lines = text.count("\n") + 1
+        meta = f"{len(text):,} chars" + (f" · {lines} lines" if lines > 1 else "")
+        return f'<pre class="arg-text">{_e(text)}</pre><span class="sub faint">{meta}</span>'
+    return f'<span class="arg-str">{_e(text)}</span>'
+
+
+def _arg_value(value: Any, depth: int) -> str:
+    if isinstance(value, dict | list) and depth >= _ARG_MAX_DEPTH:
+        return f'<pre class="arg-text">{_e(_json_pretty(value))}</pre>'
+    if isinstance(value, dict):
+        if not value:
+            return '<span class="faint">empty object</span>'
+        return _arg_fields(value.items(), depth + 1)
+    if isinstance(value, list):
+        if not value:
+            return '<span class="faint">empty list</span>'
+        if all(not isinstance(v, dict | list) and len(str(v)) <= 40 and "\n" not in str(v) for v in value):
+            return '<div class="arg-chips">' + "".join(f'<span class="arg-chip">{_e(v)}</span>' for v in value) + "</div>"
+        return _arg_fields(((f"{i + 1}", v) for i, v in enumerate(value)), depth + 1, cls="arg-list")
+    return _arg_scalar(value)
+
+
+def _arg_fields(items: Any, depth: int, *, cls: str = "") -> str:
+    rows = "".join(
+        f'<div class="arg-row">{_arg_label(key)}<div class="arg-val">{_arg_value(val, depth)}</div></div>'
+        for key, val in items
+    )
+    return f'<div class="arg-fields{" " + cls if cls else ""}{" nested" if depth > 1 else ""}">{rows}</div>'
+
+
+def _json_pretty(value: Any) -> str:
+    return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def render_approval_args(args: Any) -> str:
+    """Readable field-by-field view of tool arguments, with the exact JSON one tap away."""
+    if not isinstance(args, dict):
+        return f'<pre class="approval-pre">{_e(_json_pretty(args))}</pre>'
+    if not args:
+        return '<div class="panel"><p class="empty">This call has no arguments.</p></div>'
+    return (
+        f'<div class="panel arg-panel">{_arg_fields(args.items(), 1)}</div>'
+        '<details class="arg-raw"><summary>Raw JSON</summary>'
+        f'<pre class="approval-pre">{_e(_json_pretty(args))}</pre></details>'
+    )
+
+
+def _tool_title(tool: str) -> str:
+    provider, sep, name = tool.partition("_")
+    if not sep or not name:
+        return f"<code>{_e(tool)}</code>"
+    return f'<code>{_e(name)}</code><span class="tool-provider">{_e(provider)}</span>'
+
+
 def render_approvals_page(
     *,
     approvals: dict[str, list[dict[str, Any]]],
@@ -1043,13 +1117,16 @@ def render_approval_detail_page(
 
     aid = approval["id"]
     is_pending = approval["status"] == "pending"
-    if is_pending and approval.get("args_pretty") is not None:
-        args = f"""
-        <pre class="approval-pre">{_e(approval["args_pretty"])}</pre>
-        <div class="approval-actions">
+    has_args = approval.get("args") is not None or approval.get("args_pretty") is not None
+    actions = ""
+    if is_pending and has_args:
+        shown = approval["args"] if approval.get("args") is not None else approval["args_pretty"]
+        args = render_approval_args(shown) if not isinstance(shown, str) else f'<pre class="approval-pre">{_e(shown)}</pre>'
+        actions = f"""
+        <div class="approval-bar"><div class="approval-actions">
           <form method="post" action="/admin/approvals/{_e(aid)}/deny">{_csrf(csrf_token)}<button type="submit" class="deny-btn">Deny</button></form>
           <form method="post" action="/admin/approvals/{_e(aid)}/approve">{_csrf(csrf_token)}<button type="submit" class="approve-btn">Approve</button></form>
-        </div>"""
+        </div></div>"""
     else:
         args = '<div class="panel"><p class="empty">Arguments are purged once a request is decided or expires.</p></div>'
 
@@ -1064,10 +1141,15 @@ def render_approval_detail_page(
     </div></div></div>"""
 
     body = (
-        _head(f"<code>{_e(approval['tool'])}</code>", "Review the exact arguments before deciding." if is_pending else "", back=("/admin/approvals", "Approvals"))
+        _head(
+            _tool_title(str(approval["tool"])),
+            f"<strong>{_e(approval['client_name'])}</strong> wants to run this. Review the arguments before deciding." if is_pending else "",
+            back=("/admin/approvals", "Approvals"),
+        )
         + _notices(notice, error)
-        + meta
         + _section("Arguments", args)
+        + actions
+        + meta
     )
     return _layout(
         title=f"Approval — {approval['tool']}",
