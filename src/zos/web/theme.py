@@ -345,9 +345,10 @@ button.deny-btn:hover { background: color-mix(in srgb, var(--err) 8%, var(--surf
 .arg-fields.nested { padding-left: 12px; border-left: 2px solid var(--border); }
 .arg-fields.nested > .arg-row { padding: 8px 0; grid-template-columns: 1fr; }
 .arg-num { color: var(--fg); }
+.arg-str { white-space: pre-wrap; }
 pre.arg-text { margin: 0; padding: 10px 12px; max-height: 22rem; overflow: auto; background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--fg); }
 .arg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.arg-chip { padding: 2px 8px; background: var(--sunken); border: 1px solid var(--border); border-radius: 999px; font: 12.5px var(--mono); }
+.arg-chip { padding: 2px 8px; white-space: pre-wrap; background: var(--sunken); border: 1px solid var(--border); border-radius: 999px; font: 12.5px var(--mono); }
 details.arg-raw { margin-top: 10px; }
 details.arg-raw summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
 details.arg-raw pre { margin-top: 8px; }

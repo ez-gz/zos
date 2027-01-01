@@ -50,3 +50,10 @@ def test_detail_page_shows_actions_only_while_pending() -> None:
         approval={**base, "status": "approved", "args": None, "args_pretty": None}, csrf_token="t"
     )
     assert "/admin/approvals/abc/approve" not in decided and "purged" in decided
+
+
+def test_lists_with_non_string_items_keep_their_types_visible() -> None:
+    out = render_approval_args({"ids": [12, "12", None, ""]})
+    assert 'class="arg-chip"' not in out
+    assert '<code class="arg-num">12</code>' in out and '<span class="arg-str">12</span>' in out
+    assert ">null<" in out and ">empty<" in out

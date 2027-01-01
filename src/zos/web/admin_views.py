@@ -1000,7 +1000,7 @@ def _arg_value(value: Any, depth: int) -> str:
     if isinstance(value, list):
         if not value:
             return '<span class="faint">empty list</span>'
-        if all(not isinstance(v, dict | list) and len(str(v)) <= 40 and "\n" not in str(v) for v in value):
+        if all(isinstance(v, str) and 0 < len(v) <= 40 and "\n" not in v for v in value):
             return '<div class="arg-chips">' + "".join(f'<span class="arg-chip">{_e(v)}</span>' for v in value) + "</div>"
         return _arg_fields(((f"{i + 1}", v) for i, v in enumerate(value)), depth + 1, cls="arg-list")
     return _arg_scalar(value)
