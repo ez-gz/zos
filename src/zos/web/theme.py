@@ -335,6 +335,26 @@ button.deny-btn:hover { background: color-mix(in srgb, var(--err) 8%, var(--surf
 .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 16px; }
 .meta-item .label { color: var(--muted); font-size: 12.5px; }
 .meta-item .val { margin-top: 4px; }
+.tool-provider { margin-left: 10px; font-size: 12.5px; font-weight: 400; color: var(--muted); vertical-align: middle; }
+.arg-panel { padding: 4px 16px; }
+.arg-row { display: grid; grid-template-columns: minmax(7rem, 11rem) 1fr; gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--border); }
+.arg-row:first-child { border-top: 0; }
+.arg-key code { color: var(--muted); font-size: 12.5px; word-break: break-word; }
+.arg-val { min-width: 0; word-break: break-word; }
+.arg-val .sub { display: block; margin-top: 4px; font-size: 11.5px; }
+.arg-fields.nested { padding-left: 12px; border-left: 2px solid var(--border); }
+.arg-fields.nested > .arg-row { padding: 8px 0; grid-template-columns: 1fr; }
+.arg-num { color: var(--fg); }
+.arg-str { white-space: pre-wrap; }
+pre.arg-text { margin: 0; padding: 10px 12px; max-height: 22rem; overflow: auto; background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--fg); }
+.arg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.arg-chip { padding: 2px 8px; white-space: pre-wrap; background: var(--sunken); border: 1px solid var(--border); border-radius: 999px; font: 12.5px var(--mono); }
+details.arg-raw { margin-top: 10px; }
+details.arg-raw summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+details.arg-raw pre { margin-top: 8px; }
+.approval-bar { position: sticky; bottom: 0; margin-top: 16px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--border); }
+.approval-bar .approval-actions { margin-top: 0; }
+@media (max-width: 640px) { .arg-row { grid-template-columns: 1fr; } }
 """
 
 # --- module kit: filters, lists, tabs, messages (module UIs only) ---
